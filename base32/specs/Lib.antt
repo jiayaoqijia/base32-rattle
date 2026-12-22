@@ -1,0 +1,241 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Base 32, as the Rust crate `base32` writes and reads it: RFC 4648 and its relatives, with any alphabet.
+--
+-- A byte is a number below 256, and a text is the list of its ASCII codes. An encoding is its alphabet (32
+-- characters), the table that reads a character back (128 entries, 255 for no symbol), its padding character if it
+-- has one, and whether the bytes are taken from the end, as Nix does.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, min, take, true,
+    ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.base32.types use Error
+from native.List use get_or, replicate, set
+from std.List use map, reverse
+
+pub mod Lemmas
+
+-- ---- Writing
+
+-- The character of a symbol.
+abbrev pub sym : List ℕ → ℕ → ℕ
+sym alphabet v = get_or alphabet v 0
+
+-- The byte at `i` of the bytes, and 0 past their end.
+abbrev pub at : List ℕ → ℕ → ℕ
+at s i = get_or s i 0
+
+-- Five bytes as eight symbols of five bits, the highest bits first.
+abbrev pub quint : (a b c d e : ℕ) → List ℕ
+quint a b c d e =
+    [ a / 8, a % 8 * 4 + b / 64, b / 2 % 32, b % 2 * 16 + c / 16, c % 16 * 2 + d / 128, d / 4 % 32, d % 4 * 8 + e / 32,
+      e % 32 ]
+
+-- How many symbols `m` bytes need: 8 bits a byte and 5 a symbol, rounded up.
+abbrev pub symbols : ℕ → ℕ
+symbols m = (8 * m + 4) / 5
+
+-- How many groups of five bytes, the last of which may be short.
+abbrev pub chunks : ℕ → ℕ
+chunks n = (n + 4) / 5
+
+-- The characters of the group `j` of the bytes `s`. Past the end, the bytes are 0.
+abbrev pub group : List ℕ → List ℕ → ℕ → List ℕ
+group alphabet s j =
+    let k = 5 * j in
+    map (sym alphabet)
+      (take (symbols (min 5 (length s - k))) (quint (at s k) (at s (k + 1)) (at s (k + 2)) (at s (k + 3)) (at s (k + 4))))
+
+-- The characters of the first `j` groups.
+abbrev pub groups : List ℕ → List ℕ → ℕ → List ℕ
+groups _ _ zero = []
+groups alphabet s (suc j) = groups alphabet s j ++ group alphabet s j
+
+-- How many padding characters fill the last group, for `n % 5` bytes in it.
+abbrev pub pads : ℕ → ℕ
+pads r = cond (eqb r 0) 0 (8 - symbols r)
+
+abbrev pub padding_of : Option ℕ → ℕ → List ℕ
+padding_of None _ = []
+padding_of (Some p) n = replicate (pads (n % 5)) p
+
+abbrev pub is_some : Option ℕ → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- The bytes in the order in which they are written.
+abbrev pub oriented : Bool → List ℕ → List ℕ
+oriented reversed bytes = cond reversed (reverse bytes) bytes
+
+-- The text of `bytes`.
+abbrev pub encode : (alphabet : List ℕ) (padding : Option ℕ) (reversed : Bool) (bytes : List ℕ) → List ℕ
+encode alphabet padding reversed bytes =
+    groups alphabet (oriented reversed bytes) (chunks (length bytes)) ++ padding_of padding (length bytes)
+
+abbrev pub encoded_length : Bool → ℕ → ℕ
+encoded_length padded n = chunks n * 8 - cond padded 0 (pads (n % 5))
+
+-- ---- Reading
+
+-- The symbol of a character, or 255 for none.
+abbrev pub value : List ℕ → ℕ → ℕ
+value inv c = cond (ltb c 128) (get_or inv c 255) 255
+
+-- How many characters at the end of the text are `p`.
+abbrev pub trailing : ℕ → List ℕ → ℕ
+trailing _ [] = 0
+trailing p (c ∷ rest) = cond (eqb (trailing p rest) (length rest) && eqb c p) (suc (length rest)) (trailing p rest)
+
+-- The numbers of symbols that a last group may lack.
+abbrev pub allowed : ℕ → Bool
+allowed k = eqb k 0 || eqb k 1 || eqb k 3 || eqb k 4 || eqb k 6
+
+-- The bytes of a last group that lacks `k` symbols.
+abbrev pub tail_bytes : ℕ → ℕ
+tail_bytes k = cond (eqb k 0) 0 ((8 - k) * 5 / 8)
+
+-- How many bytes a text stands for, or why it can't stand for any.
+abbrev pub decoded_length : Option ℕ → List ℕ → Result ℕ Error
+decoded_length None text =
+    cond (allowed (cond (eqb (length text % 8) 0) 0 (8 - length text % 8)))
+      (Ok (length text / 8 * 5 + tail_bytes (cond (eqb (length text % 8) 0) 0 (8 - length text % 8))))
+      (Err Error.InvalidLength)
+decoded_length (Some p) text =
+    cond (eqb (length text % 8) 0)
+      (cond (allowed (trailing p text))
+        (Ok ((length text / 8 - cond (eqb (trailing p text) 0) 0 1) * 5 + tail_bytes (trailing p text)))
+        (Err Error.InvalidPadding))
+      (Err Error.InvalidLength)
+
+-- How many groups of eight characters, the last of which may be short.
+abbrev pub groups8 : ℕ → ℕ
+groups8 n = (n + 7) / 8
+
+-- The place that keeps characters, as `read` computes it: past it, the last group has padding.
+abbrev pub keep_of : Option ℕ → List ℕ → ℕ → ℕ
+keep_of None text last = length text
+keep_of (Some p) text last = length text - trailing p (drop (8 * last) text)
+
+-- The character `i` of group `j` as it is read. Past the end of the text, and in place of the padding at the end of
+-- the last group, it is `fill`, the first character of the alphabet.
+abbrev pub char_at : (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (j i : ℕ) → ℕ
+char_at fill None text j i = cond (ltb (8 * j + i) (length text)) (get_or text (8 * j + i) 0) fill
+char_at fill (Some p) text j i =
+    cond (ltb (8 * j + i) (length text))
+      (cond (eqb (suc j) (groups8 (length text)))
+        (cond (ltb (8 * j + i) (length text - trailing p (drop (8 * j) text))) (get_or text (8 * j + i) 0) fill)
+        (get_or text (8 * j + i) 0))
+      fill
+
+-- The first of the `k` first places at which `bad` holds.
+abbrev pub first : (bad : ℕ → Bool) (k : ℕ) → Option ℕ
+first _ zero = None
+first bad (suc k) = elim (first bad k) [ Some i ↦ Some i | None ↦ cond (bad k) (Some k) None ]
+
+-- Eight symbols as five bytes.
+abbrev pub unquint : (a b c d e f g h : ℕ) → List ℕ
+unquint a b c d e f g h =
+    [ a * 8 + b / 4, b % 4 * 64 + c * 2 + d / 16, d % 16 * 16 + e / 2, e % 2 * 128 + f * 4 + g / 8, g % 8 * 32 + h ]
+
+-- The symbol of the character `i` of group `j`.
+abbrev pub sym_at : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (j i : ℕ) → ℕ
+sym_at inv fill padding text j i = value inv (char_at fill padding text j i)
+
+-- The five bytes of group `j`, or the place and the character that has no symbol.
+abbrev pub piece : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (j : ℕ) → Result (List ℕ) (ℕ × ℕ)
+piece inv fill padding text j =
+    elim (first (λ i. eqb (sym_at inv fill padding text j i) 255) 8) [
+      | Some i ↦ Err (8 * j + i, char_at fill padding text j i)
+      | None ↦ Ok (
+          unquint (sym_at inv fill padding text j 0) (sym_at inv fill padding text j 1) (sym_at inv fill padding text j 2)
+            (sym_at inv fill padding text j 3) (sym_at inv fill padding text j 4) (sym_at inv fill padding text j 5)
+            (sym_at inv fill padding text j 6) (sym_at inv fill padding text j 7))
+    ]
+
+-- The same, with the error that `decode` gives.
+abbrev pub group_result : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (j : ℕ) → Result (List ℕ) Error
+group_result inv fill padding text j =
+    elim (piece inv fill padding text j) [ | Ok b ↦ Ok b | Err e ↦ Err (Error.InvalidSymbol e.0 e.1) ]
+
+-- The bytes of the first `k` groups, `size` in all. If a group has a character with no symbol, the place, the
+-- character and the bytes of the groups before it.
+abbrev pub walk : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (size k : ℕ) → Result (List ℕ) (ℕ × ℕ × List ℕ)
+walk _ _ _ _ _ zero = Ok []
+walk inv fill padding text size (suc k) =
+    elim (walk inv fill padding text size k) [
+      | Err e ↦ Err e
+      | Ok w ↦ elim (piece inv fill padding text k) [
+          | Err e ↦ Err (e.0, e.1, w)
+          | Ok b ↦ Ok (w ++ take (size - 5 * k) b)
+        ]
+    ]
+
+-- The bits of the last group past the last byte, which have to be 0.
+abbrev pub extra : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (size : ℕ) → ℕ
+extra inv fill padding text size =
+    cond (eqb (groups8 (length text)) 0) 0
+      (elim (piece inv fill padding text (groups8 (length text) - 1)) [
+        | Err _ ↦ 0
+        | Ok b ↦ get_or b (size - 5 * (groups8 (length text) - 1)) 0
+      ])
+
+-- What a text decodes to with room for `room` bytes, or why it doesn't.
+abbrev pub decode :
+    (alphabet inv : List ℕ) (padding : Option ℕ) (reversed : Bool) (room : ℕ) (text : List ℕ) → Result (List ℕ) Error
+decode alphabet inv padding reversed room text =
+    elim (decoded_length padding text) [
+      | Err e ↦ Err e
+      | Ok size ↦ cond (ltb room size) (Err (Error.BufferTooSmall size))
+          (elim (walk inv (sym alphabet 0) padding text size (groups8 (length text))) [
+            | Err e ↦ Err (Error.InvalidSymbol e.0 e.1)
+            | Ok bytes ↦
+                cond (eqb (extra inv (sym alphabet 0) padding text size) 0) (Ok (oriented reversed bytes))
+                  (Err (Error.Noncanonical (extra inv (sym alphabet 0) padding text size)))
+          ])
+    ]
+
+-- What a slice holds after `decode_buf`: its old bytes, with the bytes of the groups that were read at its start.
+abbrev pub after :
+    (alphabet inv : List ℕ) (padding : Option ℕ) (reversed : Bool) (buf text : List ℕ) → List ℕ
+after alphabet inv padding reversed buf text =
+    elim (decoded_length padding text) [
+      | Err _ ↦ buf
+      | Ok size ↦ cond (ltb (length buf) size) buf
+          (elim (walk inv (sym alphabet 0) padding text size (groups8 (length text))) [
+            | Err e ↦ e.2 ++ drop (length e.2) buf
+            | Ok bytes ↦ oriented reversed bytes ++ drop size buf
+          ])
+    ]
+
+-- What `decode` gives: room for exactly the bytes.
+abbrev pub decode_vec : (alphabet inv : List ℕ) (padding : Option ℕ) (reversed : Bool) (text : List ℕ) → Result (List ℕ) Error
+decode_vec alphabet inv padding reversed text =
+    elim (decoded_length padding text) [
+      | Err e ↦ Err e
+      | Ok size ↦ decode alphabet inv padding reversed size text
+    ]
+
+-- ---- Making an encoding
+
+-- The table after the first `k` symbols of the alphabet are entered, each with its value.
+abbrev pub table : List ℕ → ℕ → List ℕ
+table _ zero = replicate 128 255
+table alphabet (suc k) = set (table alphabet k) (get_or alphabet k 0) k
+
+-- One step of `with_ignore_case`, at the character `c`: a letter with a symbol gives it to the other case.
+abbrev pub case_step : List ℕ → ℕ → List ℕ
+case_step inv c =
+    cond (eqb (get_or inv c 255) 255) inv
+      (cond (leb 97 c && leb c 122) (set inv (c - 32) (get_or inv c 255))
+        (cond (leb 65 c && leb c 90) (set inv (c + 32) (get_or inv c 255)) inv))
+
+abbrev pub cased : List ℕ → ℕ → List ℕ
+cased inv zero = inv
+cased inv (suc k) = case_step (cased inv k) k
+
+-- `encode` gives text only if its padding, when there is some, is ASCII.
+abbrev pub ascii_padding : Option ℕ → ℕ → Type 0
+ascii_padding None _ = ⊤
+ascii_padding (Some p) n = cond (eqb (n % 5) 0) ⊤ (p < 128)

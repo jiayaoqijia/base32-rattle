@@ -1,0 +1,242 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How the code reads a character, a group and a whole text, in the terms of the definition.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+
+from RattleGenerated.Prelude use None, Option, Some, min
+from Rattle.base32.specs use
+    after, char_at, decode, unquint, decoded_length, extra, first, group_result, groups8, keep_of, oriented, piece, trailing, value,
+    walk
+from Rattle.base32.specs use sym as sym_of
+from Rattle.base32.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use
+    take, drop-drop, drop-length, drop-take, drop_of_length-le, length-take, take-append-drop, take_left,
+    take_of_length-le, length-append
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+
+the : (A : Type 0) → A → A
+the A x = x
+
+pub when-t {ℓ} : {A : Type ℓ} (b : Bool) (x y : A) → b ≡ true → cond b x y ≡ x
+unfolding cond
+when-t true x y e = refl
+when-t false x y e = absurd (cc e)
+
+pub when-f {ℓ} : {A : Type ℓ} (b : Bool) (x y : A) → b ≡ false → cond b x y ≡ y
+unfolding cond
+when-f true x y e = absurd (cc e)
+when-f false x y e = refl
+
+pub from-t : (b : Bool) (X Y : Type 0) → b ≡ true → cond b X Y → X
+from-t b X Y e h = subst (λ T. T) (when-t b X Y e) h
+
+pub from-f : (b : Bool) (X Y : Type 0) → b ≡ false → cond b X Y → Y
+from-f b X Y e h = subst (λ T. T) (when-f b X Y e) h
+
+pub to-t : (b : Bool) (X Y : Type 0) → b ≡ true → X → cond b X Y
+to-t b X Y e h = subst (λ T. T) (sym (when-t b X Y e)) h
+
+pub to-f : (b : Bool) (X Y : Type 0) → b ≡ false → Y → cond b X Y
+to-f b X Y e h = subst (λ T. T) (sym (when-f b X Y e)) h
+
+-- `char_at` as the code decides it.
+pub char-spec : (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (last j i keep : ℕ)
+    → last + 1 ≡ groups8 (length text) → j ≤ last → keep ≡ keep_of padding text last
+    → char_at fill padding text j i
+      ≡ cond (ltb (8 * j + i) (length text)) (cond (eqb j last && leb keep (8 * j + i)) fill (get_or text (8 * j + i) 0)) fill
+char-spec fill None text last j i keep el jl ek = grind (el, jl, ek)
+char-spec fill (Some p) text last j i keep el jl ek = grind (el, jl, ek)
+
+-- ---- The first character that has no symbol
+
+pub first-none : (bad : ℕ → Bool) (k : ℕ) → ((u : ℕ) → u < k → bad u ≡ false) → first bad k ≡ None
+first-none bad zero _ = refl
+first-none bad (suc k) ok =
+    let before = first-none bad k (λ u lt. ok u omega) in
+    let here : bad k ≡ false = ok k omega in
+    rw (before, here) refl
+
+pub first-is : (bad : ℕ → Bool) (i k : ℕ) → i < k → bad i ≡ true → ((u : ℕ) → u < i → bad u ≡ false)
+    → first bad k ≡ Some i
+first-is bad i zero lt _ _ = absurd omega
+first-is bad i (suc k) lt hit ok =
+    let cases : (i < k) ⊎ (i ≡ k) = omega in
+    elim cases [
+      | inl small ↦ rw (first-is bad i k small hit ok) refl
+      | inr same ↦
+          let before = first-none bad k (λ u lt'. ok u (omega (same, lt'))) in
+          let here : bad k ≡ true = subst (λ x. bad x ≡ true) same hit in
+          rw (before, here) (ap Some (sym same))
+    ]
+
+-- ---- A group, and the groups so far
+
+pub gr-ok : (r : Result (List ℕ) (ℕ × ℕ)) (b : List ℕ)
+    → elim r [ | Ok b ↦ Ok b | Err e ↦ Err (Error.InvalidSymbol e.0 e.1) ] ≡ Ok b → r ≡ Ok b
+gr-ok (Ok c) b e = cc e
+gr-ok (Err x) b e = absurd (cc e)
+
+pub gr-err : (r : Result (List ℕ) (ℕ × ℕ)) (f : Error)
+    → elim r [ | Ok b ↦ Ok b | Err e ↦ Err (Error.InvalidSymbol e.0 e.1) ] ≡ Err f
+    → (x : ℕ) × (y : ℕ) × (r ≡ Err (x, y)) × (f ≡ Error.InvalidSymbol x y)
+gr-err (Ok c) f e = absurd (cc e)
+gr-err (Err x) f e = (x.0, x.1, refl, sym (cc e))
+
+pub walk-ok-step : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (size j : ℕ) (w b : List ℕ)
+    → walk inv fill padding text size j ≡ Ok w → piece inv fill padding text j ≡ Ok b
+    → walk inv fill padding text size (suc j) ≡ Ok (w ++ take (size - 5 * j) b)
+walk-ok-step inv fill padding text size j w b e1 e2 = rw (e1, e2) refl
+
+pub walk-err-step : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (size j : ℕ) (w : List ℕ) (x y : ℕ)
+    → walk inv fill padding text size j ≡ Ok w → piece inv fill padding text j ≡ Err (x, y)
+    → walk inv fill padding text size (suc j) ≡ Err (x, y, w)
+walk-err-step inv fill padding text size j w x y e1 e2 = rw (e1, e2) refl
+
+pub walk-err-stays : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (size k : ℕ) (e : ℕ × ℕ × List ℕ)
+    (d : ℕ) → walk inv fill padding text size k ≡ Err e → walk inv fill padding text size (d + k) ≡ Err e
+walk-err-stays inv fill padding text size k e zero h = ap (λ n. walk inv fill padding text size n) (the (0 + k ≡ k) omega) ∙ h
+walk-err-stays inv fill padding text size k e (suc d) h =
+    ap (λ n. walk inv fill padding text size n) (the (suc d + k ≡ suc (d + k)) omega)
+      ∙ rw (walk-err-stays inv fill padding text size k e d h) refl
+
+-- ---- How many bytes
+
+pub size-bounds : (padding : Option ℕ) (text : List ℕ) (size : ℕ) → decoded_length padding text ≡ Ok size
+    → (5 * (groups8 (length text) - 1) ≤ size) × (size ≤ 5 * groups8 (length text))
+size-bounds None text size e = grind (e)
+size-bounds (Some p) text size e = grind (e)
+
+-- ---- What `decode` gives
+
+pub decode-err : (alphabet inv : List ℕ) (padding : Option ℕ) (r : Bool) (text buf : List ℕ) (size x y : ℕ) (w : List ℕ)
+    → decoded_length padding text ≡ Ok size → length buf ≡ size
+    → walk inv (sym_of alphabet 0) padding text size (groups8 (length text)) ≡ Err (x, y, w)
+    → (decode alphabet inv padding r size text ≡ Err (Error.InvalidSymbol x y))
+      × (after alphabet inv padding r buf text ≡ w ++ drop (length w) buf)
+decode-err alphabet inv padding r text buf size x y w e1 lb e2 =
+    let room : ltb size size ≡ false = grind in
+    let room' : ltb (length buf) size ≡ false = grind (lb) in
+    (rw (e1, room, e2) refl, rw (e1, room', e2) refl)
+
+pub decode-ok : (alphabet inv : List ℕ) (padding : Option ℕ) (r : Bool) (text buf : List ℕ) (size : ℕ) (bytes : List ℕ)
+    → decoded_length padding text ≡ Ok size → length buf ≡ size
+    → walk inv (sym_of alphabet 0) padding text size (groups8 (length text)) ≡ Ok bytes
+    → (decode alphabet inv padding r size text
+         ≡ cond (eqb (extra inv (sym_of alphabet 0) padding text size) 0) (Ok (oriented r bytes))
+             (Err (Error.Noncanonical (extra inv (sym_of alphabet 0) padding text size))))
+      × (after alphabet inv padding r buf text ≡ oriented r bytes ++ [])
+decode-ok alphabet inv padding r text buf size bytes e1 lb e2 =
+    let room : ltb size size ≡ false = grind in
+    let room' : ltb (length buf) size ≡ false = grind (lb) in
+    let none : drop size buf ≡ [] = ap (λ i. drop i buf) (sym lb) ∙ drop-length buf in
+    (rw (e1, room, e2) refl, rw (e1, room', e2, none) refl)
+
+pub extra-last : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (size : ℕ) (b : List ℕ)
+    → 0 < groups8 (length text) → piece inv fill padding text (groups8 (length text) - 1) ≡ Ok b
+    → extra inv fill padding text size ≡ get_or b (size - 5 * (groups8 (length text) - 1)) 0
+extra-last inv fill padding text size b pos e =
+    let nz : eqb (groups8 (length text)) 0 ≡ false = grind (pos) in
+    rw (nz, e) refl
+
+-- ---- The bytes so far
+
+-- A list of `m` bytes written over the start of `out`, read back as the first `n`.
+pub fit : (x out : List ℕ) (m n : ℕ) → length x ≡ m → (m ≡ n) ⊎ ((length out ≤ m) × (m ≤ n))
+    → (take n (x ++ drop m out) ≡ x) × (drop n out ≡ drop m out)
+fit x out m n lx way =
+    elim way [
+      | inl same ↦
+          (ap (λ i. take i (x ++ drop m out)) (sym same ∙ sym lx) ∙ take_left x (drop m out), ap (λ i. drop i out) (sym same))
+      | inr far ↦
+          let gone : drop m out ≡ [] = drop_of_length-le out far.0 in
+          let gone' : drop n out ≡ [] = drop_of_length-le out (omega far) in
+          (ap (λ l. take n (x ++ l)) gone ∙ ap (λ l. take n l) (append-nil x) ∙ take_of_length-le x (omega (lx, far.1)),
+           gone' ∙ sym gone)
+    ]
+
+-- ---- How long the bytes so far are
+
+piece-opt : (o : Option ℕ) (f : ℕ → ℕ × ℕ) (u b : List ℕ)
+    → elim o [ | Some i ↦ Err (f i) | None ↦ Ok u ] ≡ Ok b → length b ≤ length u
+piece-opt (Some i) f u b e = absurd (cc e)
+piece-opt None f u b e = let same : u ≡ b = cc e in omega (ap (λ l. length l) same)
+
+pub piece-length : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (j : ℕ) (b : List ℕ)
+    → piece inv fill padding text j ≡ Ok b → length b ≤ 5
+piece-length inv fill padding text j b e =
+    piece-opt _ (λ i. (8 * j + i, char_at fill padding text j i)) _ b e
+
+abbrev pub bound : ℕ → ℕ → Result (List ℕ) (ℕ × ℕ × List ℕ) → Type 0
+bound size k (Ok w) = length w ≤ min (5 * k) size
+bound size k (Err e) = length e.2 ≤ size
+
+step-bound : (size k : ℕ) (r : Result (List ℕ) (ℕ × ℕ × List ℕ)) (q : Result (List ℕ) (ℕ × ℕ))
+    → bound size k r → ((b : List ℕ) → q ≡ Ok b → length b ≤ 5)
+    → bound size (suc k)
+        (elim r [
+          | Err e ↦ Err e
+          | Ok w ↦ elim q [ | Err e ↦ Err (e.0, e.1, w) | Ok b ↦ Ok (w ++ take (size - 5 * k) b) ]
+        ])
+step-bound size k (Err e) q h _ = h
+step-bound size k (Ok w) (Err e) h _ = omega h
+step-bound size k (Ok w) (Ok b) h hb =
+    let lb = hb b refl in
+    let lt = length-take (size - 5 * k) b in
+    omega (length-append w (take (size - 5 * k) b), lt, lb, h)
+
+pub walk-bound : (inv : List ℕ) (fill : ℕ) (padding : Option ℕ) (text : List ℕ) (size k : ℕ)
+    → bound size k (walk inv fill padding text size k)
+walk-bound inv fill padding text size zero = omega
+walk-bound inv fill padding text size (suc k) =
+    step-bound size k (walk inv fill padding text size k) (piece inv fill padding text k)
+      (walk-bound inv fill padding text size k) (λ b e. piece-length inv fill padding text k b e)
+
+-- ---- Room in the slice
+
+pub decode-room : (alphabet inv : List ℕ) (padding : Option ℕ) (r : Bool) (text : List ℕ) (size room : ℕ)
+    → decoded_length padding text ≡ Ok size → size ≤ room
+    → decode alphabet inv padding r room text ≡ decode alphabet inv padding r size text
+decode-room alphabet inv padding r text size room e1 fits =
+    let a : ltb room size ≡ false = grind (fits) in
+    let b : ltb size size ≡ false = grind in
+    rw (e1, a, b) refl
+
+after-cases : (alphabet inv : List ℕ) (padding : Option ℕ) (r : Bool) (buf : List ℕ) (size k : ℕ)
+    (v : Result (List ℕ) (ℕ × ℕ × List ℕ)) → bound size k v → size ≤ length buf
+    → elim v [ | Err e ↦ e.2 ++ drop (length e.2) (take size buf) | Ok bytes ↦ oriented r bytes ++ drop size (take size buf) ]
+        ++ drop size buf
+      ≡ elim v [ | Err e ↦ e.2 ++ drop (length e.2) buf | Ok bytes ↦ oriented r bytes ++ drop size buf ]
+after-cases alphabet inv padding r buf size k' (Err e) h fits =
+    let k = length e.2 in
+    let m : drop k (take size buf) ≡ take (size - k) (drop k buf) = drop-take k size buf in
+    let n : drop (size - k) (drop k buf) ≡ drop size buf = drop-drop (size - k) k buf ∙ ap (λ i. drop i buf) (omega h) in
+    append_assoc e.2 (drop k (take size buf)) (drop size buf)
+      ∙ ap (λ l. e.2 ++ l) (ap (λ l. l ++ drop size buf) m ∙ ap (λ l. take (size - k) (drop k buf) ++ l) (sym n)
+                             ∙ take-append-drop (size - k) (drop k buf))
+after-cases alphabet inv padding r buf size k' (Ok bytes) h fits =
+    let none : drop size (take size buf) ≡ [] = drop_of_length-le (take size buf) (omega (length-take size buf)) in
+    ap (λ l. (oriented r bytes ++ l) ++ drop size buf) none
+      ∙ ap (λ l. l ++ drop size buf) (append-nil (oriented r bytes))
+
+pub after-take : (alphabet inv : List ℕ) (padding : Option ℕ) (r : Bool) (buf text : List ℕ) (size : ℕ)
+    → decoded_length padding text ≡ Ok size → size ≤ length buf
+    → after alphabet inv padding r (take size buf) text ++ drop size buf ≡ after alphabet inv padding r buf text
+after-take alphabet inv padding r buf text size e1 fits =
+    let a : ltb (length (take size buf)) size ≡ false = grind (length-take size buf, fits) in
+    let b : ltb (length buf) size ≡ false = grind (fits) in
+    let n = groups8 (length text) in
+    let v = walk inv (sym_of alphabet 0) padding text size n in
+    rw (e1, a, b) (after-cases alphabet inv padding r buf size n v (walk-bound inv (sym_of alphabet 0) padding text size n) fits)
+
+pub by-cases : (P : Result (List ℕ) Error → Type 0) (d : Result (List ℕ) Error)
+    → ((bytes : List ℕ) → d ≡ Ok bytes → P (Ok bytes)) → ((f : Error) → d ≡ Err f → P (Err f)) → P d
+by-cases P (Ok bytes) ok _ = ok bytes refl
+by-cases P (Err f) _ bad = bad f refl

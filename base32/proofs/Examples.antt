@@ -1,0 +1,172 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known texts, which the proof checker computes from the definition: the examples of section 10 of RFC 4648, in
+-- the alphabet of its section 6 and in the extended hex alphabet of its section 7, and some refused texts.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, [], false, true, ℕ, ◌∷◌, ◌≡◌
+from Rattle.base32.specs use decode_vec, encode, table
+from Rattle.base32.types use Error
+from std.Path use refl
+
+-- The alphabet of section 6 of RFC 4648.
+abbrev pub rfc4648 : List ℕ
+rfc4648 = [ 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+        90, 50, 51, 52, 53, 54, 55 ]
+
+-- The extended hex alphabet of section 7.
+abbrev pub hex : List ℕ
+hex = [ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
+        81, 82, 83, 84, 85, 86 ]
+
+-- "" is "", and "" in hex.
+pub encode-empty : encode rfc4648 (Some 61) false [] ≡ []
+unfolding native.List.replicate
+encode-empty = refl
+
+pub encode-hex-empty : encode hex (Some 61) false [] ≡ []
+unfolding native.List.replicate
+encode-hex-empty = refl
+
+pub decode-empty :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      []
+      ≡ Ok []
+unfolding native.List.replicate
+decode-empty = refl
+
+-- "f" is "MY======", and "CO======" in hex.
+pub encode-f : encode rfc4648 (Some 61) false [ 102 ] ≡ [ 77, 89, 61, 61, 61, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-f = refl
+
+pub encode-hex-f : encode hex (Some 61) false [ 102 ] ≡ [ 67, 79, 61, 61, 61, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-hex-f = refl
+
+pub decode-f :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 89, 61, 61, 61, 61, 61, 61 ]
+      ≡ Ok [ 102 ]
+unfolding native.List.replicate
+decode-f = refl
+
+-- "fo" is "MZXQ====", and "CPNG====" in hex.
+pub encode-fo : encode rfc4648 (Some 61) false [ 102, 111 ] ≡ [ 77, 90, 88, 81, 61, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-fo = refl
+
+pub encode-hex-fo : encode hex (Some 61) false [ 102, 111 ] ≡ [ 67, 80, 78, 71, 61, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-hex-fo = refl
+
+pub decode-fo :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 81, 61, 61, 61, 61 ]
+      ≡ Ok [ 102, 111 ]
+unfolding native.List.replicate
+decode-fo = refl
+
+-- "foo" is "MZXW6===", and "CPNMU===" in hex.
+pub encode-foo : encode rfc4648 (Some 61) false [ 102, 111, 111 ] ≡ [ 77, 90, 88, 87, 54, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-foo = refl
+
+pub encode-hex-foo : encode hex (Some 61) false [ 102, 111, 111 ] ≡ [ 67, 80, 78, 77, 85, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-hex-foo = refl
+
+pub decode-foo :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 87, 54, 61, 61, 61 ]
+      ≡ Ok [ 102, 111, 111 ]
+unfolding native.List.replicate
+decode-foo = refl
+
+-- "foob" is "MZXW6YQ=", and "CPNMUOG=" in hex.
+pub encode-foob : encode rfc4648 (Some 61) false [ 102, 111, 111, 98 ] ≡ [ 77, 90, 88, 87, 54, 89, 81, 61 ]
+unfolding native.List.replicate
+encode-foob = refl
+
+pub encode-hex-foob : encode hex (Some 61) false [ 102, 111, 111, 98 ] ≡ [ 67, 80, 78, 77, 85, 79, 71, 61 ]
+unfolding native.List.replicate
+encode-hex-foob = refl
+
+pub decode-foob :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 87, 54, 89, 81, 61 ]
+      ≡ Ok [ 102, 111, 111, 98 ]
+unfolding native.List.replicate
+decode-foob = refl
+
+-- "fooba" is "MZXW6YTB", and "CPNMUOJ1" in hex.
+pub encode-fooba : encode rfc4648 (Some 61) false [ 102, 111, 111, 98, 97 ] ≡ [ 77, 90, 88, 87, 54, 89, 84, 66 ]
+unfolding native.List.replicate
+encode-fooba = refl
+
+pub encode-hex-fooba : encode hex (Some 61) false [ 102, 111, 111, 98, 97 ] ≡ [ 67, 80, 78, 77, 85, 79, 74, 49 ]
+unfolding native.List.replicate
+encode-hex-fooba = refl
+
+pub decode-fooba :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 87, 54, 89, 84, 66 ]
+      ≡ Ok [ 102, 111, 111, 98, 97 ]
+unfolding native.List.replicate
+decode-fooba = refl
+
+-- "foobar" is "MZXW6YTBOI======", and "CPNMUOJ1E8======" in hex.
+pub encode-foobar : encode rfc4648 (Some 61) false [ 102, 111, 111, 98, 97, 114 ] ≡ [ 77, 90, 88, 87, 54, 89,
+        84, 66, 79, 73, 61, 61, 61, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-foobar = refl
+
+pub encode-hex-foobar : encode hex (Some 61) false [ 102, 111, 111, 98, 97, 114 ] ≡ [ 67, 80, 78, 77, 85, 79,
+        74, 49, 69, 56, 61, 61, 61, 61, 61, 61 ]
+unfolding native.List.replicate
+encode-hex-foobar = refl
+
+pub decode-foobar :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 87, 54, 89, 84, 66, 79, 73, 61, 61, 61, 61, 61, 61 ]
+      ≡ Ok [ 102, 111, 111, 98, 97, 114 ]
+unfolding native.List.replicate
+decode-foobar = refl
+
+-- Without padding, "foobar" is "MZXW6YTBOI".
+pub encode-nopad : encode rfc4648 None false [ 102, 111, 111, 98, 97, 114 ] ≡ [ 77, 90, 88, 87, 54, 89, 84, 66,
+        79, 73 ]
+unfolding native.List.replicate
+encode-nopad = refl
+
+-- A padded text has a length that is a multiple of 8.
+pub refuse-length :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 87, 54, 89, 84, 66, 79, 73, 61, 61, 61, 61, 61 ]
+      ≡ Err Error.InvalidLength
+unfolding native.List.replicate
+refuse-length = refl
+
+-- Seven padding characters can't end a group.
+pub refuse-padding :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 87, 54, 89, 84, 66, 77, 61, 61, 61, 61, 61, 61, 61 ]
+      ≡ Err Error.InvalidPadding
+unfolding native.List.replicate
+refuse-padding = refl
+
+-- "J" in place of "I" leaves a bit set past the last byte.
+pub refuse-noncanonical :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 88, 87, 54, 89, 84, 66, 79, 74, 61, 61, 61, 61, 61, 61 ]
+      ≡ Err (Error.Noncanonical 64)
+unfolding native.List.replicate
+refuse-noncanonical = refl
+
+-- "1" isn't in the alphabet; it is at offset 2.
+pub refuse-symbol :
+    decode_vec rfc4648 (table rfc4648 32) (Some 61) false
+      [ 77, 90, 49, 87, 54, 89, 84, 66, 79, 73, 61, 61, 61, 61, 61, 61 ]
+      ≡ Err (Error.InvalidSymbol 2 49)
+unfolding native.List.replicate
+refuse-symbol = refl

@@ -1,0 +1,12 @@
+{
+  "name": "base32-rattle",
+  "version": "0.1.0",
+  "description": "Use base32-rattle, proved base 32 encoding and decoding for Rattle, with the alphabets of the Rust crate base32 (RFC 4648, its hex and lower-case forms, Crockford, z-base-32, Nix): the exact text, the exact bytes, and exactly which texts are refused.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/base32-rattle",
+  "repository": "https://github.com/jiayaoqijia/base32-rattle"
+}

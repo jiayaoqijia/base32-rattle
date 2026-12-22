@@ -1,0 +1,123 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Copying bytes into a slice, and counting the padding at the end of a text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.base32.specs use trailing
+from native.Bool use eqb
+from native.List use
+    drop, drop-drop, drop-eq-get_or-cons, get_or-drop, drop_left, get_or, length, length-append, length-drop, length-eq-zero_iff,
+    length-take, length-take_of_le, set, set-eq-take-append-cons-drop, take, take-append-drop, take-suc, take_left
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Copying
+
+pub put-init : (out bytes : List ℕ) (at : ℕ) → out ≡ take at out ++ take 0 bytes ++ drop (at + 0) out
+put-init out bytes at =
+    let none : take 0 bytes ≡ [] = (length-eq-zero_iff (take 0 bytes)).0 (length-take 0 bytes ∙ omega) in
+    let a0 : at + 0 ≡ at = omega in
+    sym (take-append-drop at out)
+      ∙ ap (λ l. l ++ drop at out) (sym (append-nil (take at out)) ∙ ap (λ l. take at out ++ l) (sym none))
+      ∙ ap (λ i. take at out ++ take 0 bytes ++ drop i out) (sym a0)
+
+-- Writing `v` right after `x`, which stands for the first `k` places.
+pub set-after : (x out : List ℕ) (k v : ℕ) → length x ≡ k → k < length out
+    → set (x ++ drop k out) k v ≡ x ++ [ v ] ++ drop (k + 1) out
+set-after x out k v lx small =
+    let d = drop k out in
+    let lxd : k < length (x ++ d) = omega (length-append x d, lx, length-drop k out, small) in
+    let e3 : take k (x ++ d) ≡ x = ap (λ i. take i (x ++ d)) (sym lx) ∙ take_left x d in
+    let sk : suc k ≡ k + 1 = omega in
+    let e4 : drop (suc k) (x ++ d) ≡ drop (k + 1) out =
+      ap (λ i. drop i (x ++ d)) sk ∙ sym (drop-drop 1 k (x ++ d))
+        ∙ ap (λ l. drop 1 l) (ap (λ i. drop i (x ++ d)) (sym lx) ∙ drop_left x d) ∙ drop-drop 1 k out in
+    set-eq-take-append-cons-drop (x ++ d) k v lxd ∙ rw (e3, e4) (sym (append_assoc x [ v ] (drop (k + 1) out)))
+
+pub copy-step : (out bytes old : List ℕ) (at t t' v : ℕ)
+    → old ≡ take at out ++ take t bytes ++ drop (at + t) out
+    → at + t < length out → t < length bytes → v ≡ get_or bytes t 0 → t' ≡ t + 1
+    → set old (at + t) v ≡ take at out ++ take t' bytes ++ drop (at + t') out
+copy-step out bytes old at t t' v e1 small tb ev et =
+    let x = take at out ++ take t bytes in
+    let lx : length x ≡ at + t =
+      length-append (take at out) (take t bytes) ∙ omega (length-take_of_le at out (omega small), length-take_of_le t bytes (omega tb)) in
+    let grow : take t' bytes ≡ take t bytes ++ [ v ] =
+      let ts : t' ≡ suc t = omega et in
+      ap (λ i. take i bytes) ts ∙ take-suc bytes t 0 tb ∙ ap (λ c. take t bytes ++ [ c ]) (sym ev) in
+    let et' : at + t + 1 ≡ at + t' = omega et in
+    ap (λ l. set l (at + t) v) e1 ∙ set-after x out (at + t) v lx small
+      ∙ ap (λ l. l ++ drop (at + t + 1) out) (append_assoc (take at out) (take t bytes) [ v ] ∙ ap (λ l. take at out ++ l) (sym grow))
+      ∙ ap (λ i. take at out ++ take t' bytes ++ drop i out) et'
+
+-- ---- Padding at the end
+
+cond-t : (a b : ℕ) → cond true a b ≡ a
+unfolding cond
+cond-t a b = refl
+
+cond-f : (a b : ℕ) → cond false a b ≡ b
+unfolding cond
+cond-f a b = refl
+
+the : (A : Type 0) → A → A
+the A x = x
+
+-- If the places from `n` on hold `p`, and the one before does not, `n` is where the padding starts.
+pub trailing-is : (p : ℕ) (b : List ℕ) (n : ℕ) → n ≤ length b
+    → ((u : ℕ) → n ≤ u → u < length b → get_or b u 0 ≡ p)
+    → (n ≡ 0) ⊎ (¬ (get_or b (n - 1) 0 ≡ p))
+    → trailing p b ≡ length b - n
+trailing-is p [] n _ _ _ = omega
+trailing-is p (c ∷ rest) zero h all _ =
+    let ih = trailing-is p rest 0 omega (λ u _ lt. all (suc u) omega omega) (inl refl) in
+    let cp : c ≡ p = all 0 omega omega in
+    let t : (eqb (trailing p rest) (length rest) && eqb c p) ≡ true = grind (ih, cp) in
+    rw (t, cond-t (suc (length rest)) (trailing p rest)) omega
+trailing-is p (c ∷ rest) (suc m) h all edge =
+    let edge' : (m ≡ 0) ⊎ (¬ (get_or rest (m - 1) 0 ≡ p)) =
+      let cases : (m ≡ 0) ⊎ (0 < m) = omega in
+      elim cases [
+        | inl z ↦ inl z
+        | inr pos ↦
+            elim edge [
+              | inl z ↦ absurd omega
+              | inr ne ↦ inr (λ e. ne (subst (λ i. get_or (c ∷ rest) i 0 ≡ p) (the (suc (m - 1) ≡ suc m - 1) omega) e))
+            ]
+      ] in
+    let ih = trailing-is p rest m omega (λ u lo lt. all (suc u) omega omega) edge' in
+    let cases : (m ≡ 0) ⊎ (0 < m) = omega in
+    elim cases [
+      | inl z ↦
+          let cnp : ¬ (c ≡ p) = elim edge [ | inl e ↦ absurd omega | inr ne ↦ λ e. ne (subst (λ i. get_or (c ∷ rest) i 0 ≡ p) (the (0 ≡ suc m - 1) omega) e) ] in
+          let t : (eqb (trailing p rest) (length rest) && eqb c p) ≡ false = grind (cnp) in
+          rw (t, cond-f (suc (length rest)) (trailing p rest)) (ih ∙ omega z)
+      | inr pos ↦
+          let t : (eqb (trailing p rest) (length rest) && eqb c p) ≡ false = grind (ih, pos, h) in
+          rw (t, cond-f (suc (length rest)) (trailing p rest)) (ih ∙ omega h)
+    ]
+
+pub trailing-from : (p : ℕ) (b : List ℕ) (start n : ℕ) → start ≤ n → n ≤ length b
+    → ((u : ℕ) → n ≤ u → u < length b → get_or b u 0 ≡ p)
+    → (n ≡ start) ⊎ (¬ (get_or b (n - 1) 0 ≡ p))
+    → trailing p (drop start b) ≡ length b - n
+trailing-from p b start n sn nb all edge =
+    let ld = length-drop start b in
+    let all' : (u : ℕ) → n - start ≤ u → u < length (drop start b) → get_or (drop start b) u 0 ≡ p =
+      λ u lo lt. get_or-drop start b u 0 ∙ all (start + u) (omega lo) (omega (lt, ld)) in
+    let edge' : (n - start ≡ 0) ⊎ (¬ (get_or (drop start b) (n - start - 1) 0 ≡ p)) =
+      elim edge [
+        | inl e ↦ inl (omega e)
+        | inr ne ↦
+            let cases : (n ≡ start) ⊎ (start < n) = omega sn in
+            elim cases [
+              | inl e ↦ inl (omega e)
+              | inr lt ↦
+                  inr (λ e. ne (subst (λ i. get_or b i 0 ≡ p) (the (start + (n - start - 1) ≡ n - 1) (omega lt))
+                                 (sym (get_or-drop start b (n - start - 1) 0) ∙ e)))
+            ]
+      ] in
+    trailing-is p (drop start b) (n - start) (omega (ld, nb, sn)) all' edge' ∙ omega (ld, nb, sn)

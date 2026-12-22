@@ -1,0 +1,22 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The benchmark encodes with RFC 4648, whose padding `=` is ASCII.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.bench.crate.needs use
+    times-all-encode-requires-goal, times-one-encode-requires-goal, times-one-encode-text-requires-goal
+from Rattle.base32.specs.Lemmas use ascii-padding
+
+pub ruleset default_tactic = (auto)
+
+pub times-one-encode-text-requires {𝓁} : times-one-encode-text-requires-goal {𝓁}
+times-one-encode-text-requires known = ascii-padding 61 _ (omega)
+
+pub times-one-encode-requires {𝓁} : times-one-encode-requires-goal {𝓁}
+times-one-encode-requires known = ascii-padding 61 _ (omega)
+
+pub times-all-encode-requires {𝓁} : times-all-encode-requires-goal {𝓁}
+times-all-encode-requires known = ascii-padding 61 _ (omega)

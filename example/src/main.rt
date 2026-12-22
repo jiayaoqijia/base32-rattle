@@ -1,0 +1,50 @@
+// Copyright 2026 The base32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reads and writes base 32 text, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use base32::{Encoding, Error};
+
+ghost { from Rattle.base32.specs use decode_vec, encode };
+
+/// Reads `text` with the encoding `from` and writes the bytes with the encoding `to`, as when Crockford's base 32,
+/// in either case and with its look-alike letters, becomes RFC 4648 text. The contract says that the result is the
+/// text of exactly the bytes that `from` reads, and that it fails just when that reading does, with the same error.
+pub fn translate(from: &Encoding, to: &Encoding, text: &str) -> Result<String, Error>
+    requires { (p : ℕ) → to.now.padding ≡ Some p → p < 128 }
+    ensures {
+        elim (decode_vec from.now.alphabet from.now.inv_alphabet from.now.padding from.now.reversed text.now) [
+          | Ok bytes ↦ result ≡ Ok (encode to.now.alphabet to.now.padding to.now.reversed bytes)
+          | Err error ↦ result ≡ Err error
+        ]
+    }
+{
+    match from.decode(text) {
+        Ok(bytes) => Ok(to.encode(&bytes)),
+        Err(error) => Err(error),
+    }
+}
+
+#[unconfined]
+fn main() {
+    assert!(base32::RFC4648.encode(b"foobar") == "MZXW6YTBOI======");
+    assert!(base32::RFC4648_NOPAD.encode(b"foobar") == "MZXW6YTBOI");
+    assert!(base32::RFC4648_HEX_LOWER.encode(b"f") == "co======");
+    assert!(base32::RFC4648.decode("MZXW6YTBOI======") == Ok(b"foobar".to_vec()));
+    assert!(base32::RFC4648.decode("MZXW6YTBOI=====") == Err(Error::InvalidLength));
+    assert!(base32::RFC4648.decode("MZXW6YTBO=======") == Err(Error::InvalidPadding));
+    assert!(base32::RFC4648.decode("MZXW6YTBOJ======") == Err(Error::Noncanonical { extra: 64 }));
+
+    let mut buf = [0u8; 4];
+    assert!(base32::RFC4648.decode_buf("MZXW6YTBOI======", &mut buf) == Err(Error::BufferTooSmall { expected: 6 }));
+
+    for text in ["CSQPYRK1E8", "csqpyrkie8", "CSQPYRK1E", "CSQPU"] {
+        match translate(&base32::CROCKFORD, &base32::RFC4648, text) {
+            Ok(text) => println!("{}", text),
+            Err(error) => println!("{}: {}", text, error),
+        }
+    }
+    println!("{}", base32::NIX.encode(b"\x01\x02\x03"));
+}

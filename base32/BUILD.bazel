@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "base32",
+    # The encodings are made by `Encoding::new` and its relatives while compiling.
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

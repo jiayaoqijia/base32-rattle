@@ -1,0 +1,648 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Tables
+pub mod Writing
+pub mod Copying
+pub mod Reading
+pub mod Examples
+
+from Rattle.base32.crate.proofs.Reading use
+    char-spec, decode-err, decode-ok, extra-last, first-is, first-none, fit, from-f, from-t, gr-err, gr-ok, size-bounds,
+    to-f, to-t, walk-err-stays, walk-err-step, walk-ok-step, when-f, when-t, after-take, by-cases, decode-room
+from Rattle.base32.specs use after, decode, decoded_length, extra, groups8, piece, walk
+from Rattle.base32.types use Error
+from native.List use drop-drop, drop_left, get_or-eq_default, length-take_of_le, take_of_length-le
+from std.List use append-nil, reverse
+from RattleGenerated.Prelude use Err, List, Ok, Result
+from native.List use length-append
+from Rattle.base32.specs use sym_at, value
+from native.List use get_or-set-ne, get_or-set_same
+from native.Bool use ltb
+from std.Bool use Bool, cond
+
+from Rattle.base32.crate.proofs.Copying use copy-step, put-init, trailing-from, trailing-is
+from native.List use length-set
+
+from Rattle.base32.crate.proofs.Writing use
+    all-length', chunk-step, full-length, group-length, oriented-length, pad-step, padded-length, pads-end, pads-start,
+    plain-end, plain-length
+from Rattle.base32.specs use encoded_length, group, groups, is_some, oriented, pads, symbols
+from Rattle.base32.specs use sym as sym_of
+from native.List use drop, map-take, set, take
+
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.base32.crate.needs as needs
+from Rattle.base32.crate.proofs.Tables use cased-entries, encode-utf8, set-entries, table-entries, table-length, value-is, got, at-past, at-reversed, at-forward
+from native.Bool use eqb, leb
+from RattleGenerated.Prelude use min
+from std.Bool use false, true, ◌&&◌
+from Rattle.base32.specs use cased, table
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.base32.specs use chunks
+from std.List use ◌++◌
+from native.List use get_elem?-eq-get_or, get_or, length
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Making an encoding
+
+pub impl-Encoding-new-in_bounds-inv_alphabet {𝓁} : needs.impl-Encoding-new-in_bounds-inv_alphabet-goal {𝓁}
+impl-Encoding-new-in_bounds-inv_alphabet known =
+    let g = get_elem?-eq-get_or known.args.alphabet 0 {n = known.symbols.value} (omega (known.ranges.alphabet-length, known.symbols-test.is)) in
+    let same : known.element-alphabet.value ≡ get_or known.args.alphabet known.symbols.value 0 = cc (g, known.element-alphabet.is) in
+    subst (λ x. x < 128) (sym same) (known.requires known.symbols.value known.symbols-test.is)
+
+pub impl-Encoding-new-symbols-preserved {𝓁} : needs.impl-Encoding-new-symbols-preserved-goal {𝓁}
+impl-Encoding-new-symbols-preserved known =
+    let g = get_elem?-eq-get_or known.args.alphabet 0 {n = known.symbols.value} (omega (known.ranges.alphabet-length, known.symbols-test.is)) in
+    let same : known.element-alphabet.value ≡ get_or known.args.alphabet known.symbols.value 0 = cc (g, known.element-alphabet.is) in
+    let next : known.value.result ≡ suc known.symbols.value = omega (known.value.is) in
+    (omega (known.symbols-test.is, known.value.is), rw (next, known.symbols.invariant.1, same) refl)
+
+pub impl-Encoding-new-invariant_of-result {𝓁} : needs.impl-Encoding-new-invariant_of-result-goal {𝓁}
+impl-Encoding-new-invariant_of-result known =
+    let all : known.symbols.value ≡ 32 = omega (known.symbols.invariant.0, known.symbols-test.is) in
+    record {
+      ascii = known.requires;
+      table = subst (λ l. (c : ℕ) → (get_or l c 255 ≡ 255) ⊎ (get_or l c 255 < 32)) (sym (known.symbols.invariant.1 ∙ ap (table known.args.alphabet) all))
+                (table-entries known.args.alphabet 32 omega);
+    }
+
+pub impl-Encoding-with_symbol-invariant_of-result {𝓁} : needs.impl-Encoding-with_symbol-invariant_of-result-goal {𝓁}
+impl-Encoding-with_symbol-invariant_of-result known =
+    record {
+      ascii = known.ranges.self-invariant.ascii;
+      table = set-entries known.args.self.inv_alphabet known.args.symbol known.args.value known.ranges.self-invariant.table (inr known.requires.1);
+    }
+
+pub impl-Encoding-with_ignore_case-invariant_of-result {𝓁} : needs.impl-Encoding-with_ignore_case-invariant_of-result-goal {𝓁}
+impl-Encoding-with_ignore_case-invariant_of-result known =
+    let all : known.chars.c ≡ 128 = omega (known.chars.invariant.0, known.chars-test.is) in
+    record {
+      ascii = known.ranges.self-invariant.ascii;
+      table = subst (λ l. (c : ℕ) → (get_or l c 255 ≡ 255) ⊎ (get_or l c 255 < 32)) (sym (known.chars.invariant.1 ∙ ap (cased known.args.self.inv_alphabet) all))
+                (cased-entries known.args.self.inv_alphabet 128 known.ranges.self-invariant.table);
+    }
+
+pub impl-Encoding-encode-from_utf8_unchecked-requires {𝓁} : needs.impl-Encoding-encode-from_utf8_unchecked-requires-goal {𝓁}
+impl-Encoding-encode-from_utf8_unchecked-requires known =
+    encode-utf8 known.args.self.now.alphabet known.args.self.now.padding known.args.self.now.reversed known.args.input.now
+      known.borrow-as_mut_slice.new known.ranges.self-alphabet-length known.ranges.self-invariant.ascii known.requires
+      (known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.write.ensures.value)
+
+pub case_step-returns-then-value-eq255 {𝓁} : needs.case_step-returns-then-value-eq255-goal {𝓁}
+case_step-returns-then-value-eq255 known =
+    let gv = value-is known.args.inv_alphabet known.args.c known.element-inv_alphabet.value
+      (omega (known.requires, known.ranges.inv_alphabet-length)) known.element-inv_alphabet.is in
+    rw (gv, known.if-value-eq255.is) refl
+
+pub case_step-returns-then-c-le122 {𝓁} : needs.case_step-returns-then-c-le122-goal {𝓁}
+case_step-returns-then-c-le122 known =
+    let gv = value-is known.args.inv_alphabet known.args.c known.element-inv_alphabet.value
+      (omega (known.requires, known.ranges.inv_alphabet-length)) known.element-inv_alphabet.is in
+    let e1 : eqb known.element-inv_alphabet.value 255 ≡ false = grind (known.if-value-eq255.is) in
+    let e2 : (leb 97 known.args.c && leb known.args.c 122) ≡ true = grind (known.if-c-ge97.is, known.if-c-le122.is) in
+    rw (gv, e1, e2) refl
+
+pub case_step-returns-then-c-le90 {𝓁} : needs.case_step-returns-then-c-le90-goal {𝓁}
+case_step-returns-then-c-le90 known =
+    let gv = value-is known.args.inv_alphabet known.args.c known.element-inv_alphabet.value
+      (omega (known.requires, known.ranges.inv_alphabet-length)) known.element-inv_alphabet.is in
+    let e1 : eqb known.element-inv_alphabet.value 255 ≡ false = grind (known.if-value-eq255.is) in
+    let e2 : (leb 97 known.args.c && leb known.args.c 122) ≡ false =
+      elim known.not-then-c-ge97.branch [
+        | inl w ↦ grind (w.if-c-ge97.is)
+        | inr w ↦ grind (w.if-c-le122.is)
+      ] in
+    let e3 : (leb 65 known.args.c && leb known.args.c 90) ≡ true = grind (known.if-c-ge65.is, known.if-c-le90.is) in
+    rw (gv, e1, e2, e3) refl
+
+-- ---- Writing
+
+pub impl-Encoding-group_chars-returns {𝓁} : needs.impl-Encoding-group_chars-returns-goal {𝓁}
+impl-Encoding-group_chars-returns known =
+    let ch = known.chunk-c.ensures.value in
+    let five : length known.chunk-c.result ≡ 5 = rw ch refl in
+    let al = known.ranges.self-alphabet-length in
+    let c0 = got {l = known.chunk-c.result} {i = 0} known.element-c.is (omega five) in
+    let c1 = got {l = known.chunk-c.result} {i = 1} known.element-c-2.is (omega five) in
+    let c2 = got {l = known.chunk-c.result} {i = 2} known.element-c-3.is (omega five) in
+    let c3 = got {l = known.chunk-c.result} {i = 3} known.element-c-4.is (omega five) in
+    let c4 = got {l = known.chunk-c.result} {i = 4} known.element-c-5.is (omega five) in
+    let b0 = known.ranges-c.value in
+    let b1 = known.ranges-c-2.value in
+    let b2 = known.ranges-c-3.value in
+    let b3 = known.ranges-c-4.value in
+    let b4 = known.ranges-c-5.value in
+    let a1 = got {l = known.args.self.now.alphabet} {i = known.element-c.value / 8} known.element-a.is (omega (al, b0)) in
+    let a2 = got {l = known.args.self.now.alphabet} {i = ((known.element-c.value % 8) * 4) + (known.element-c-2.value / 64)} known.element-a-2.is (omega (al, b0, b1)) in
+    let a3 = got {l = known.args.self.now.alphabet} {i = (known.element-c-2.value / 2) % 32} known.element-a-3.is (omega (al, b1)) in
+    let a4 = got {l = known.args.self.now.alphabet} {i = ((known.element-c-2.value % 2) * 16) + (known.element-c-3.value / 16)} known.element-a-4.is (omega (al, b1, b2)) in
+    let a5 = got {l = known.args.self.now.alphabet} {i = ((known.element-c-3.value % 16) * 2) + (known.element-c-4.value / 128)} known.element-a-5.is (omega (al, b2, b3)) in
+    let a6 = got {l = known.args.self.now.alphabet} {i = (known.element-c-4.value / 4) % 32} known.element-a-6.is (omega (al, b3)) in
+    let a7 = got {l = known.args.self.now.alphabet} {i = ((known.element-c-4.value % 4) * 8) + (known.element-c-5.value / 32)} known.element-a-7.is (omega (al, b3, b4)) in
+    let a8 = got {l = known.args.self.now.alphabet} {i = known.element-c-5.value % 32} known.element-a-8.is (omega (al, b4)) in
+    rw (a1, a2, a3, a4, a5, a6, a7, a8) (rw (c0, c1, c2, c3, c4) (rw ch refl))
+
+pub impl-Encoding-byte_at-returns-then-k-len {𝓁} : needs.impl-Encoding-byte_at-returns-then-k-len-goal {𝓁}
+impl-Encoding-byte_at-returns-then-k-len known =
+    let past : length known.args.input.now ≤ known.args.k = omega (known.len-len.ensures.value, known.if-k-len.is) in
+    sym (at-past known.args.self.now.reversed known.args.input.now known.args.k past)
+
+pub impl-Encoding-byte_at-returns {𝓁} : needs.impl-Encoding-byte_at-returns-goal {𝓁}
+impl-Encoding-byte_at-returns known =
+    let len = known.len-len.ensures.value in
+    let small : known.args.k < length known.args.input.now = omega (len, known.if-k-len.is) in
+    elim known.if-reversed.branch [
+      | inl w ↦
+          let v = got {l = known.args.input.now} {i = known.len-len.result - 1 - known.args.k} w.element-input.is (omega (len, known.if-k-len.is)) in
+          rw (w.if-reversed.is, w.value-is, v, len) (sym (at-reversed known.args.input.now known.args.k small))
+      | inr w ↦
+          let v = got {l = known.args.input.now} {i = known.args.k} w.element-input.is small in
+          rw (w.if-reversed.is, w.value-is, v) refl
+    ]
+
+-- ---- Writing the groups and the padding
+
+pub impl-Encoding-write-chunks-preserved {𝓁} : needs.impl-Encoding-write-chunks-preserved-goal {𝓁}
+impl-Encoding-write-chunks-preserved known =
+    let inv = known.chunks-2.invariant in
+    let a = known.args.self.now.alphabet in
+    let r = known.args.self.now.reversed in
+    let s = oriented r known.args.input.now in
+    let J = known.chunks-2.j in
+    let sn = oriented-length r known.args.input.now in
+    let inside : 5 * J ≤ length s = omega (sn, known.chunks-test.is, inv.1, inv.2) in
+    let full = full-length a s J inside in
+    let cnt : known.if-left-ge5.count ≡ symbols (min 5 (length s - 5 * J)) =
+      elim known.if-left-ge5.branch [
+        | inl w ↦ omega (w.count-is, w.if-left-ge5.is, known.left.is, sn, inv.2, known.chunks-test.is, inv.1)
+        | inr w ↦ omega (w.count-is, w.count.is, w.if-left-ge5.is, known.left.is, sn, inv.2)
+      ] in
+    let ch = known.group_chars-chars.ensures.value in
+    let tk : take known.if-left-ge5.count known.group_chars-chars.result ≡ group a s J =
+      rw (ch, cnt) (sym (map-take (sym_of a) _ _)) in
+    let gl : length (group a s J) ≡ known.if-left-ge5.count = group-length a s J ∙ sym cnt in
+    let step = chunk-step (groups a s J) (group a s J) known.group_chars-chars.result known.chunks-2.out known.args.out.old
+      known.borrow-put.new (8 * J) known.if-left-ge5.count (sym full) inv.3 known.put.ensures.value tk gl in
+    let js : known.j.result ≡ suc J = omega (known.j.is) in
+    (omega (js, known.chunks-test.is), inv.1, inv.2, rw js step, known.borrow-put.length ∙ known.chunks-2.out-keeps_length)
+
+pub impl-Encoding-write-pads-init {𝓁} : needs.impl-Encoding-write-pads-init-goal {𝓁}
+impl-Encoding-write-pads-init known =
+    let inv = known.chunks-2.invariant in
+    let a = known.args.self.now.alphabet in
+    let r = known.args.self.now.reversed in
+    let d = known.args.input.now in
+    let n = length d in
+    let A = known.args.out.old in
+    let G = groups a (oriented r d) (chunks n) in
+    let jc : known.chunks-2.j ≡ chunks n = omega (known.chunks-test.is, inv.0, inv.1) in
+    let e1 : known.chunks-2.out ≡ G ++ drop (length G) A =
+      subst (λ i. known.chunks-2.out ≡ groups a (oriented r d) i ++ drop (length (groups a (oriented r d) i)) A) jc inv.3 in
+    let gl = all-length' a r d in
+    let kis : known.k.result ≡ length G =
+      elim known.if-len-gt0-in-Some.branch [
+        | inl w ↦ omega (known.k.is, w.value-is, w.if-len-gt0-in-Some.is, jc, gl, inv.2)
+        | inr w ↦ omega (known.k.is, w.value-is, w.if-len-gt0-in-Some.is, jc, gl, inv.2)
+      ] in
+    let req : length A ≡ encoded_length true n = known.requires ∙ ap (λ o. encoded_length (is_some o) n) known.in-Some.is in
+    (pads-start G known.chunks-2.out A known.k.result known.in-Some.field-0 kis e1, omega kis,
+     omega (kis, gl, req, padded-length n))
+
+pub impl-Encoding-write-pads-preserved {𝓁} : needs.impl-Encoding-write-pads-preserved-goal {𝓁}
+impl-Encoding-write-pads-preserved known =
+    let inv = known.pads.invariant in
+    let a = known.args.self.now.alphabet in
+    let r = known.args.self.now.reversed in
+    let d = known.args.input.now in
+    let A = known.args.out.old in
+    let G = groups a (oriented r d) (chunks (length d)) in
+    let k = known.pads.k in
+    let p = known.in-Some.field-0 in
+    let small : k < length A =
+      omega (known.pads-test.is, known.len.ensures.value, known.pads.out-keeps_length, known.chunks-2.out-keeps_length) in
+    let step = pad-step G A k (k - length G) p small (omega inv.1) in
+    let e : k - length G + 1 ≡ known.k-2.result - length G = omega (known.k-2.is, inv.1) in
+    let e' : k + 1 ≡ known.k-2.result = sym known.k-2.is in
+    (ap (λ l. set l k p) inv.0 ∙ step ∙ rw (e, e') refl, omega (known.k-2.is, inv.1), omega (known.k-2.is, small))
+
+pub impl-Encoding-write-returns {𝓁} : needs.impl-Encoding-write-returns-goal {𝓁}
+impl-Encoding-write-returns known =
+    let inv = known.chunks-2.invariant in
+    let a = known.args.self.now.alphabet in
+    let r = known.args.self.now.reversed in
+    let d = known.args.input.now in
+    let n = length d in
+    let A = known.args.out.old in
+    let G = groups a (oriented r d) (chunks n) in
+    let gl = all-length' a r d in
+    elim known.after-match-padding.branch [
+      | inl w ↦
+          let pinv = w.pads.invariant in
+          let req : length A ≡ encoded_length true n = known.requires ∙ ap (λ o. encoded_length (is_some o) n) w.in-Some.is in
+          let ek : length A ≡ w.pads.k =
+            omega (w.pads-test.is, w.len.ensures.value, w.pads.out-keeps_length, known.chunks-2.out-keeps_length, pinv.2) in
+          let em : w.pads.k - length G ≡ pads (n % 5) = omega (ek, req, padded-length n, gl) in
+          let fin = pads-end G w.pads.out A w.pads.k (pads (n % 5)) w.in-Some.field-0 pinv.0 ek em in
+          rw w.in-Some.is (known.end-out ∙ w.out-is ∙ fin)
+      | inr w ↦
+          let jc : known.chunks-2.j ≡ chunks n = omega (known.chunks-test.is, inv.0, inv.1) in
+          let e1 : known.chunks-2.out ≡ G ++ drop (length G) A =
+            subst (λ i. known.chunks-2.out ≡ groups a (oriented r d) i ++ drop (length (groups a (oriented r d) i)) A) jc inv.3 in
+          let req : length A ≡ encoded_length false n = known.requires ∙ ap (λ o. encoded_length (is_some o) n) w.in-None.is in
+          let el : length A ≡ length G = omega (req, plain-length n, gl) in
+          rw w.in-None.is (known.end-out ∙ w.out-is ∙ plain-end G known.chunks-2.out A e1 el)
+    ]
+
+-- ---- Copying, and the padding at the end
+
+pub put-copy-init {𝓁} : needs.put-copy-init-goal {𝓁}
+put-copy-init known = (omega, refl, put-init known.args.out.old known.args.bytes.now known.args.at)
+
+pub put-copy-preserved {𝓁} : needs.put-copy-preserved-goal {𝓁}
+put-copy-preserved known =
+    let inv = known.copy.invariant in
+    let A = known.args.out.old in
+    let B = known.args.bytes.now in
+    let at = known.args.at in
+    let t = known.copy.t in
+    let v = known.element-bytes.value in
+    let tb : t < length B = omega (known.copy-test.is, known.requires.0) in
+    let small : at + t < length A = omega (known.copy-test.is, known.requires.1, inv.1) in
+    let ev = got {l = B} {i = t} known.element-bytes.is tb in
+    (omega (known.t.is, known.copy-test.is), length-set known.copy.out (at + t) v ∙ inv.1,
+     copy-step A B known.copy.out at t known.t.result v inv.2 small tb ev known.t.is)
+
+pub trailing-back-preserved {𝓁} : needs.trailing-back-preserved-goal {𝓁}
+trailing-back-preserved known =
+    let inv = known.back.invariant in
+    let B = known.args.bytes.now in
+    let n = known.back.n in
+    let g = got {l = B} {i = n - 1} known.element-bytes.is (omega (inv.1, known.if-n-start.is)) in
+    (omega (known.n.is, known.if-n-start.is), omega (known.n.is, inv.1),
+     λ u lo lt.
+       let c : (u ≡ n - 1) ⊎ (n ≤ u) = omega (known.n.is, lo) in
+       elim c [
+         | inl e ↦ subst (λ i. get_or B i 0 ≡ known.args.padding) (sym e) (sym g ∙ known.if-bytes-padding.is)
+         | inr ge ↦ inv.2 u ge lt
+       ])
+
+pub trailing-returns {𝓁} : needs.trailing-returns-goal {𝓁}
+trailing-returns known =
+    let inv = known.back.invariant in
+    let B = known.args.bytes.now in
+    let n = known.back.n in
+    let edge : (n ≡ known.args.start) ⊎ (¬ (get_or B (n - 1) 0 ≡ known.args.padding)) =
+      elim known.not-then-n-start.branch [
+        | inl w ↦ inl (omega (w.if-n-start.is, inv.0))
+        | inr w ↦
+            let g = got {l = B} {i = n - 1} w.element-bytes.is (omega (inv.1, w.if-n-start.is)) in
+            inr (λ e. w.if-bytes-padding.is (g ∙ e))
+      ] in
+    (sym (trailing-from known.args.padding B known.args.start n inv.0 inv.1 inv.2 edge ∙ ap (λ x. x - n) (sym known.len.ensures.value)),
+     omega (inv.0, inv.1, known.len.ensures.value))
+
+-- ---- Reading
+
+pub impl-Encoding-char_at-returns {𝓁} : needs.impl-Encoding-char_at-returns-goal {𝓁}
+impl-Encoding-char_at-returns known =
+    let a = known.args.self.now.alphabet in
+    let text = known.args.text.now in
+    let j = known.args.j in
+    let i = known.args.i in
+    let last = known.args.last in
+    let keep = known.args.keep in
+    let fill = get_or a 0 0 in
+    let spec = char-spec fill known.args.self.now.padding text last j i keep known.requires.1 known.requires.2 known.requires.3 in
+    let len = known.len.ensures.value in
+    let v : known.if-k-len.value
+            ≡ cond (ltb (8 * j + i) (length text)) (cond (eqb j last && leb keep (8 * j + i)) fill (get_or text (8 * j + i) 0)) fill =
+      elim known.if-k-len.branch [
+        | inl w ↦
+            let a0 = got {l = a} {i = 0} w.element-self-alphabet.is (omega (known.ranges.self-alphabet-length)) in
+            grind (w.value-is, a0, w.if-k-len.is, len, known.k.is)
+        | inr w ↦
+            elim w.after-if-j-last.branch [
+              | inl ww ↦
+                  let a0 = got {l = a} {i = 0} ww.element-self-alphabet.is (omega (known.ranges.self-alphabet-length)) in
+                  grind (w.value-is, ww.value-is, a0, w.if-k-len.is, ww.if-j-last.is, ww.if-k-keep.is, len, known.k.is)
+              | inr ww ↦
+                  let t0 = got {l = text} {i = known.k.result} ww.element-text.is (omega (w.if-k-len.is, len)) in
+                  let off : ¬ ((eqb j last && leb keep (8 * j + i)) ≡ true) =
+                    elim ww.not-then-j-last.branch [
+                      | inl b ↦ λ e. b.if-j-last.is (grind (e))
+                      | inr b ↦ λ e. absurd (grind (e, b.if-k-keep.is, known.k.is))
+                    ] in
+                  grind (w.value-is, ww.value-is, t0, w.if-k-len.is, len, known.k.is, off)
+            ]
+      ] in
+    v ∙ sym spec
+
+pub impl-Encoding-group-returns-then-value-eq255 {𝓁} : needs.impl-Encoding-group-returns-then-value-eq255-goal {𝓁}
+impl-Encoding-group-returns-then-value-eq255 known =
+    let inv = known.chars.invariant in
+    let tab = known.args.self.now.inv_alphabet in
+    let fill = get_or known.args.self.now.alphabet 0 0 in
+    let padding = known.args.self.now.padding in
+    let text = known.args.text.now in
+    let j = known.args.j in
+    let c = known.char_at-c.result in
+    let val-eq : known.if-c-lt128.value ≡ value tab c =
+      elim known.if-c-lt128.branch [
+        | inl w ↦
+            let g = value-is tab c w.element-self-inv_alphabet.value
+              (omega (w.if-c-lt128.is, known.ranges.self-inv_alphabet-length)) w.element-self-inv_alphabet.is in
+            grind (w.value-is, g, w.if-c-lt128.is)
+        | inr w ↦ grind (w.value-is, w.if-c-lt128.is)
+      ] in
+    let sa : known.if-c-lt128.value ≡ sym_at tab fill padding text j known.chars.i =
+      val-eq ∙ ap (λ x. value tab x) known.char_at-c.ensures.value in
+    let bad : ℕ → Bool = λ u. eqb (sym_at tab fill padding text j u) 255 in
+    let hit : bad known.chars.i ≡ true = grind (sa, known.if-value-eq255.is) in
+    let ok : (u : ℕ) → u < known.chars.i → bad u ≡ false = λ u lt. grind ((inv.2 u lt).1) in
+    let f = first-is bad known.chars.i 8 known.chars-test.is hit ok in
+    rw (f, known.char_at-c.ensures.value) refl
+
+pub impl-Encoding-group-chars-preserved {𝓁} : needs.impl-Encoding-group-chars-preserved-goal {𝓁}
+impl-Encoding-group-chars-preserved known =
+    let inv = known.chars.invariant in
+    let tab = known.args.self.now.inv_alphabet in
+    let fill = get_or known.args.self.now.alphabet 0 0 in
+    let padding = known.args.self.now.padding in
+    let text = known.args.text.now in
+    let j = known.args.j in
+    let c = known.char_at-c.result in
+    let i = known.chars.i in
+    let v = known.chars.v in
+    let x = known.if-c-lt128.value in
+    let val-eq : x ≡ value tab c =
+      elim known.if-c-lt128.branch [
+        | inl w ↦
+            let g = value-is tab c w.element-self-inv_alphabet.value
+              (omega (w.if-c-lt128.is, known.ranges.self-inv_alphabet-length)) w.element-self-inv_alphabet.is in
+            grind (w.value-is, g, w.if-c-lt128.is)
+        | inr w ↦ grind (w.value-is, w.if-c-lt128.is)
+      ] in
+    let sa : x ≡ sym_at tab fill padding text j i = val-eq ∙ ap (λ y. value tab y) known.char_at-c.ensures.value in
+    (omega (known.i.is, known.chars-test.is), length-set v i x ∙ known.ranges-chars.v-length,
+     λ u lt.
+       let cases : (u ≡ i) ⊎ (u < i) = omega (known.i.is, lt) in
+       elim cases [
+         | inl same ↦
+             let at : get_or (set v i x) u 0 ≡ x =
+               ap (λ k. get_or (set v i x) k 0) same ∙ get_or-set_same v i x 0 (omega (known.ranges-chars.v-length, known.chars-test.is)) in
+             (at ∙ sa ∙ ap (λ k. sym_at tab fill padding text j k) (sym same),
+              λ e. known.if-value-eq255.is (sa ∙ ap (λ k. sym_at tab fill padding text j k) (sym same) ∙ e))
+         | inr small ↦
+             (get_or-set-ne v i u x 0 (λ e. absurd (omega (e, small))) ∙ (inv.2 u small).0, (inv.2 u small).1)
+       ])
+
+-- ---- Reading the groups
+
+pub impl-Encoding-read-returns-in-Err {𝓁} : needs.impl-Encoding-read-returns-in-Err-goal {𝓁}
+impl-Encoding-read-returns-in-Err known =
+    let inv = known.groups-2.invariant in
+    let tab = known.args.self.now.inv_alphabet in
+    let al = known.args.self.now.alphabet in
+    let fill = get_or al 0 0 in
+    let pad = known.args.self.now.padding in
+    let text = known.args.text.now in
+    let size = known.args.size in
+    let R = known.groups-2.ret in
+    let A0 = known.args.ret.old in
+    let J = known.groups-2.j in
+    let dl = known.requires.0 in
+    let bounds = size-bounds pad text size dl in
+    let gr = gr-err (piece tab fill pad text J) known.in-Err.field-0 (sym known.group.ensures.value ∙ known.in-Err.is) in
+    let w = take (5 * J) R in
+    let ws = walk-err-step tab fill pad text size J w gr.0 gr.1 inv.4 gr.2 in
+    let n = groups8 (length text) in
+    let idx : n ≡ (n - suc J) + suc J = omega (inv.0, inv.1, known.groups-test.is) in
+    let wg : walk tab fill pad text size n ≡ Err (gr.0, gr.1, w) =
+      ap (λ i. walk tab fill pad text size i) idx ∙ walk-err-stays tab fill pad text size (suc J) (gr.0, gr.1, w) (n - suc J) ws in
+    let de = decode-err al tab pad known.args.self.now.reversed text A0 size gr.0 gr.1 w dl known.requires.1 wg in
+    let lw : length w ≡ 5 * J = length-take_of_le (5 * J) R (omega (inv.3, inv.0, inv.1, known.groups-test.is, bounds)) in
+    let ret-eq : known.args.ret.new ≡ w ++ drop (length w) A0 = known.end-ret ∙ inv.5 ∙ ap (λ i. w ++ drop i A0) (sym lw) in
+    rw de.0 (rw gr.3 refl, rw de.1 ret-eq)
+
+pub impl-Encoding-read-groups-preserved {𝓁} : needs.impl-Encoding-read-groups-preserved-goal {𝓁}
+impl-Encoding-read-groups-preserved known =
+    let inv = known.groups-2.invariant in
+    let tab = known.args.self.now.inv_alphabet in
+    let al = known.args.self.now.alphabet in
+    let fill = get_or al 0 0 in
+    let pad = known.args.self.now.padding in
+    let text = known.args.text.now in
+    let size = known.args.size in
+    let R = known.groups-2.ret in
+    let R' = known.borrow-put.new in
+    let A0 = known.args.ret.old in
+    let J = known.groups-2.j in
+    let J' = known.j.result in
+    let b = known.in-Ok.field-0 in
+    let lb = known.ranges-bytes.bytes-length in
+    let count = known.if-left-ge5.count in
+    let dl = known.requires.0 in
+    let bounds = size-bounds pad text size dl in
+    let la0 = known.requires.1 in
+    let pc = gr-ok (piece tab fill pad text J) b (sym known.group.ensures.value ∙ known.in-Ok.is) in
+    let w = take (5 * J) R in
+    let fits : 5 * J ≤ size = omega (inv.0, inv.1, inv.2, known.groups-test.is, bounds) in
+    let lw : length w ≡ 5 * J = length-take_of_le (5 * J) R (omega (inv.3, fits)) in
+    let ws = walk-ok-step tab fill pad text size J w b inv.4 pc in
+    let cnt : (count ≡ 5) × (5 ≤ size - 5 * J) ⊎ (count ≡ size - 5 * J) × (size - 5 * J < 5) =
+      elim known.if-left-ge5.branch [
+        | inl ww ↦ inl (ww.count-is, omega (ww.if-left-ge5.is, known.left.is))
+        | inr ww ↦ inr (omega (ww.count-is, known.left.is), omega (ww.if-left-ge5.is, known.left.is))
+      ] in
+    let cle : count ≤ 5 = elim cnt [ | inl c ↦ omega c.0 | inr c ↦ omega c.1 ] in
+    let m = 5 * J + count in
+    let X = w ++ take count b in
+    let lx : length X ≡ m = length-append w (take count b) ∙ omega (lw, length-take_of_le count b (omega (lb, cle))) in
+    let dR : drop m R ≡ drop m A0 =
+      ap (λ l. drop m l) inv.5 ∙ sym (drop-drop count (5 * J) (w ++ drop (5 * J) A0))
+        ∙ ap (λ l. drop count l) (ap (λ i. drop i (w ++ drop (5 * J) A0)) (sym lw) ∙ drop_left w (drop (5 * J) A0))
+        ∙ drop-drop count (5 * J) A0 in
+    let tw : take (5 * J) R ≡ w = refl in
+    let R'X : R' ≡ X ++ drop m A0 = known.put.ensures.value ∙ ap (λ l. X ++ l) dR in
+    let way : (m ≡ 5 * J') ⊎ ((length A0 ≤ m) × (m ≤ 5 * J')) =
+      elim cnt [
+        | inl c ↦ inl (omega (c.0, known.j.is))
+        | inr c ↦ inr (omega (c.0, la0, fits), omega (c.0, c.1, known.j.is))
+      ] in
+    let ft = fit X A0 m (5 * J') lx way in
+    let t5 : take (5 * J') R' ≡ X = ap (λ l. take (5 * J') l) R'X ∙ ft.0 in
+    let tsz : take (size - 5 * J) b ≡ take count b =
+      elim cnt [
+        | inl c ↦ take_of_length-le b (omega (lb, c.1)) ∙ sym (take_of_length-le b (omega (lb, c.0)))
+        | inr c ↦ ap (λ i. take i b) (sym c.0)
+      ] in
+    let js : J' ≡ suc J = omega known.j.is in
+    let w4 : walk tab fill pad text size J' ≡ Ok (take (5 * J') R') =
+      ap (λ i. walk tab fill pad text size i) js ∙ rw (t5, ← tsz) ws in
+    let w5 : R' ≡ take (5 * J') R' ++ drop (5 * J') A0 = R'X ∙ rw (t5, ft.1) refl in
+    let groups = known.groups.result in
+    let old0 : (eqb J groups ≡ false) → known.groups-2.extra ≡ 0 =
+      λ e. from-f (eqb J groups) _ _ e inv.6 in
+    let jne : eqb J groups ≡ false = grind (known.groups-test.is) in
+    let ex' = known.after-if-j-last.extra in
+    let w6 : cond (eqb J' groups) (ex' ≡ extra tab fill pad text size) (ex' ≡ 0) =
+      let where-j : (J ≡ known.last.result) ⊎ (J < known.last.result) = omega (inv.2, known.groups-test.is) in
+      elim where-j [
+        | inl jl ↦
+            let e : eqb J' groups ≡ true = grind (jl, js, inv.2) in
+            let n = groups8 (length text) in
+            let pos : 0 < n = omega (inv.1, known.groups-test.is) in
+            let jn : J ≡ n - 1 = omega (jl, inv.1, inv.2) in
+            let pl : piece tab fill pad text (n - 1) ≡ Ok b = subst (λ i. piece tab fill pad text i ≡ Ok b) jn pc in
+            let el = extra-last tab fill pad text size b pos pl in
+            to-t (eqb J' groups) _ _ e (
+              elim known.after-if-j-last.branch [
+                | inl ww ↦
+                    let small : count < 5 = ww.if-count-lt5.is in
+                    let g = got {l = b} {i = count} ww.element-bytes.is (omega (lb, small)) in
+                    let ce : count ≡ size - 5 * (n - 1) =
+                      elim cnt [ | inl c ↦ absurd (omega (c.0, small)) | inr c ↦ omega (c.0, jn) ] in
+                    ww.extra-is ∙ g ∙ ap (λ i. get_or b i 0) ce ∙ sym el
+                | inr ww ↦
+                    let big : 5 ≤ count =
+                      elim ww.not-then-j-last.branch [ | inl q ↦ absurd (q.if-j-last.is jl) | inr q ↦ q.if-count-lt5.is ] in
+                    let far : length b ≤ size - 5 * (n - 1) =
+                      elim cnt [ | inl c ↦ omega (lb, c.1, jn) | inr c ↦ absurd (omega (c.0, c.1, big)) ] in
+                    ww.extra-is ∙ old0 jne ∙ sym (el ∙ get_or-eq_default b 0 far)
+              ])
+        | inr jl ↦
+            let e : eqb J' groups ≡ false = grind (jl, js, inv.2) in
+            to-f (eqb J' groups) _ _ e (
+              elim known.after-if-j-last.branch [
+                | inl ww ↦ absurd (omega (ww.if-j-last.is, jl))
+                | inr ww ↦ ww.extra-is ∙ old0 jne
+              ])
+      ] in
+    (omega (known.j.is, known.groups-test.is), inv.1, inv.2,
+     known.borrow-put.length ∙ known.groups-2.ret-keeps_length ∙ la0, w4, w5, w6)
+
+pub impl-Encoding-read-returns {𝓁} : needs.impl-Encoding-read-returns-goal {𝓁}
+impl-Encoding-read-returns known =
+    let inv = known.groups-2.invariant in
+    let tab = known.args.self.now.inv_alphabet in
+    let al = known.args.self.now.alphabet in
+    let fill = get_or al 0 0 in
+    let pad = known.args.self.now.padding in
+    let r = known.args.self.now.reversed in
+    let text = known.args.text.now in
+    let size = known.args.size in
+    let R = known.groups-2.ret in
+    let A0 = known.args.ret.old in
+    let J = known.groups-2.j in
+    let dl = known.requires.0 in
+    let bounds = size-bounds pad text size dl in
+    let jg : J ≡ known.groups.result = omega (inv.0, known.groups-test.is) in
+    let all : take (5 * J) R ≡ R = take_of_length-le R (omega (inv.3, inv.1, jg, bounds)) in
+    let wR : walk tab fill pad text size (groups8 (length text)) ≡ Ok R =
+      ap (λ i. walk tab fill pad text size i) (sym (jg ∙ inv.1)) ∙ inv.4 ∙ ap (λ l. Ok l) all in
+    let de = decode-ok al tab pad r text A0 size R dl known.requires.1 wR in
+    let exs : known.groups-2.extra ≡ extra tab fill pad text size =
+      from-t (eqb J known.groups.result) _ _ (grind (jg)) inv.6 in
+    let ret-eq : known.args.ret.new ≡ oriented r R =
+      known.end-ret ∙
+        elim known.if-reversed.branch [
+          | inl w ↦ w.ret-is ∙ w.reverse.ensures.value ∙ rw w.if-reversed.is (sym (when-t true (reverse R) R refl))
+          | inr w ↦ w.ret-is ∙ rw w.if-reversed.is (sym (when-f false (reverse R) R refl))
+        ] in
+    let ez : eqb (extra tab fill pad text size) 0 ≡ true = grind (exs, known.if-extra-ne0.is) in
+    rw (de.0, when-t _ _ _ ez) (refl, ret-eq)
+
+pub impl-Encoding-read-returns-then-extra-ne0 {𝓁} : needs.impl-Encoding-read-returns-then-extra-ne0-goal {𝓁}
+impl-Encoding-read-returns-then-extra-ne0 known =
+    let inv = known.groups-2.invariant in
+    let tab = known.args.self.now.inv_alphabet in
+    let al = known.args.self.now.alphabet in
+    let fill = get_or al 0 0 in
+    let pad = known.args.self.now.padding in
+    let r = known.args.self.now.reversed in
+    let text = known.args.text.now in
+    let size = known.args.size in
+    let R = known.groups-2.ret in
+    let A0 = known.args.ret.old in
+    let J = known.groups-2.j in
+    let dl = known.requires.0 in
+    let bounds = size-bounds pad text size dl in
+    let jg : J ≡ known.groups.result = omega (inv.0, known.groups-test.is) in
+    let all : take (5 * J) R ≡ R = take_of_length-le R (omega (inv.3, inv.1, jg, bounds)) in
+    let wR : walk tab fill pad text size (groups8 (length text)) ≡ Ok R =
+      ap (λ i. walk tab fill pad text size i) (sym (jg ∙ inv.1)) ∙ inv.4 ∙ ap (λ l. Ok l) all in
+    let de = decode-ok al tab pad r text A0 size R dl known.requires.1 wR in
+    let exs : known.groups-2.extra ≡ extra tab fill pad text size =
+      from-t (eqb J known.groups.result) _ _ (grind (jg)) inv.6 in
+    let ret-eq : known.args.ret.new ≡ oriented r R =
+      known.end-ret ∙
+        elim known.if-reversed.branch [
+          | inl w ↦ w.ret-is ∙ w.reverse.ensures.value ∙ rw w.if-reversed.is (sym (when-t true (reverse R) R refl))
+          | inr w ↦ w.ret-is ∙ rw w.if-reversed.is (sym (when-f false (reverse R) R refl))
+        ] in
+    let ez : eqb (extra tab fill pad text size) 0 ≡ false = grind (exs, known.if-extra-ne0.is) in
+    rw (de.0, when-f _ _ _ ez) (rw exs refl, rw de.1 (ret-eq ∙ sym (append-nil (oriented r R))))
+
+-- ---- Reading into a slice
+
+pub impl-Encoding-decode_buf-returns {𝓁} : needs.impl-Encoding-decode_buf-returns-goal {𝓁}
+impl-Encoding-decode_buf-returns known =
+    let tab = known.args.self.now.inv_alphabet in
+    let al = known.args.self.now.alphabet in
+    let pad = known.args.self.now.padding in
+    let r = known.args.self.now.reversed in
+    let t = known.as_bytes.result.now in
+    let buf = known.args.buf.old in
+    let size = known.in-Ok.field-0 in
+    let same = known.as_bytes.ensures.same in
+    let dl : decoded_length pad t ≡ Ok size =
+      ap (λ x. decoded_length pad x) same ∙ sym known.decoded_length.ensures.value ∙ known.in-Ok.is in
+    let fits : size ≤ length buf = omega (known.if-len-size.is, known.len.ensures.value) in
+    let dr = decode-room al tab pad r t size (length buf) dl fits in
+    let part = known.split_at_mut-part.result in
+    let front : part.0.old ≡ take size buf = known.split_at_mut-part.ensures.front in
+    let whole : known.args.buf.new ≡ known.match-read.part ++ drop size buf =
+      known.end-buf ∙ known.split_at_mut-part.ensures.writes_back
+        ∙ ap (λ l. l ++ part.1.new) known.end-part
+        ∙ ap (λ l. known.match-read.part ++ l) (known.end-value-field-1 ∙ known.split_at_mut-part.ensures.rest) in
+    let RE = known.read.ensures.value in
+    let P : Result (List ℕ) Error → Type 0 = λ x.
+      (decode al tab pad r size t ≡ x) →
+      elim x [
+        | Ok bytes ↦ elim known.match-read.value [
+            | Ok out ↦ (out.old ≡ bytes) × (known.args.buf.new ≡ out.new ++ drop (length bytes) buf)
+            | Err _ ↦ ⊥
+          ]
+        | Err e ↦ (known.match-read.value ≡ Err e) × (known.args.buf.new ≡ after al tab pad r buf t)
+      ] in
+    let cases : P (decode al tab pad r size t) =
+      by-cases P (decode al tab pad r size t)
+        (λ bytes d _.
+           let re : (known.read.result ≡ Ok tt) × (known.borrow-read.new ≡ bytes) = rw d at RE in
+           elim known.match-read.branch [
+             | inl w ↦
+                 let lr : length bytes ≡ size =
+                   ap (λ l. length l) (sym re.1) ∙ known.borrow-read.length ∙ ap (λ l. length l) front ∙ length-take_of_le size buf fits in
+                 rw w.value-is (re.1, whole ∙ ap (λ l. l ++ drop size buf) w.part-is ∙ ap (λ i. w.borrow-part.new ++ drop i buf) (sym lr))
+             | inr w ↦ absurd (cc (sym re.0 ∙ w.in-Err-read.is))
+           ])
+        (λ f d _.
+           let re = rw d at RE in
+           elim known.match-read.branch [
+             | inl w ↦ absurd (cc (sym re.0 ∙ w.in-Ok-read.is))
+             | inr w ↦
+                 let ef : w.in-Err-read.field-0 ≡ f = cc (sym w.in-Err-read.is ∙ re.0) in
+                 (w.value-is ∙ rw ef refl,
+                  whole ∙ ap (λ l. l ++ drop size buf) (w.part-is ∙ re.1 ∙ ap (λ l. after al tab pad r l t) front)
+                    ∙ after-take al tab pad r buf t size dl fits)
+           ]) in
+    rw (← same, dr) (cases refl)

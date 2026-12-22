@@ -1,0 +1,179 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the table of an encoding holds, and that a text is ASCII.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.base32.specs use
+    ascii_padding, at, chunks, quint, case_step, cased, encode, group, groups, oriented, padding_of, pads, symbols, table
+from Rattle.base32.specs use sym as sym_of
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Str use IsAscii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from native.Bool use eqb, leb
+from std.Bool use ◌&&◌
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-eq_default, get_or-map_of_lt,
+    get_or-replicate, get_or-reverse, length-reverse, get_or-set-ne, get_or-set_same, length, length-append, length-map, length-replicate, length-set,
+    replicate, set, set_of_length-le
+from std.Bool use Bool, cond, false, true
+from std.List use List, map, reverse, ◌++◌
+from native.List use take
+from RattleGenerated.Prelude use min
+from Prim.Native.Nat use ◌*◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use None, Some, ⊤
+
+-- ---- The table
+
+-- Each entry is a symbol, or 255 for none.
+abbrev pub Entries : List ℕ → Type 0
+Entries inv = (c : ℕ) → (get_or inv c 255 ≡ 255) ⊎ (get_or inv c 255 < 32)
+
+pub set-entries : (inv : List ℕ) (s v : ℕ) → Entries inv → (v ≡ 255) ⊎ (v < 32) → Entries (set inv s v)
+set-entries inv s v ok fine c =
+    let cases : (s ≡ c) ⊎ ((s < c) ⊎ (c < s)) = omega in
+    elim cases [
+      | inl same ↦
+          let fits : (s < length inv) ⊎ (length inv ≤ s) = omega in
+          elim fits [
+            | inl small ↦
+                let at : get_or (set inv s v) c 255 ≡ v =
+                  ap (λ k. get_or (set inv s v) k 255) (sym same) ∙ get_or-set_same inv s v 255 small in
+                elim fine [
+                  | inl e ↦ inl (at ∙ e)
+                  | inr lt ↦ inr (subst (λ x. x < 32) (sym at) lt)
+                ]
+            | inr large ↦ subst (λ l. (get_or l c 255 ≡ 255) ⊎ (get_or l c 255 < 32)) (sym (set_of_length-le inv s v large)) (ok c)
+          ]
+      | inr other ↦
+          let apart : get_or (set inv s v) c 255 ≡ get_or inv c 255 =
+            get_or-set-ne inv s c v 255 (λ e. elim other [ | inl lt ↦ absurd omega | inr lt ↦ absurd omega ]) in
+          subst (λ x. (x ≡ 255) ⊎ (x < 32)) (sym apart) (ok c)
+    ]
+
+pub start-entries : Entries (replicate 128 255)
+start-entries c =
+    let fits : (c < 128) ⊎ (128 ≤ c) = omega in
+    elim fits [
+      | inl small ↦ inl (get_or-replicate 255 255 128 small)
+      | inr large ↦ inl (get_or-eq_default (replicate 128 255) 255 (subst (λ n. n ≤ c) (sym (length-replicate 128 255)) large))
+    ]
+
+pub table-entries : (a : List ℕ) (k : ℕ) → k ≤ 32 → Entries (table a k)
+table-entries a zero _ = start-entries
+table-entries a (suc k) h = set-entries (table a k) (get_or a k 0) k (table-entries a k omega) (inr omega)
+
+pub table-length : (a : List ℕ) (k : ℕ) → length (table a k) ≡ 128
+table-length a zero = length-replicate 128 255
+table-length a (suc k) = length-set (table a k) (get_or a k 0) k ∙ table-length a k
+
+cond-entries : (b : Bool) (x y : List ℕ) → Entries x → Entries y → Entries (cond b x y)
+cond-entries true x y ok _ = ok
+cond-entries false x y _ ok = ok
+
+pub step-entries : (inv : List ℕ) (c : ℕ) → Entries inv → Entries (case_step inv c)
+step-entries inv c ok =
+    let x = get_or inv c 255 in
+    let lower : Entries (set inv (c - 32) x) = set-entries inv (c - 32) x ok (ok c) in
+    let upper : Entries (set inv (c + 32) x) = set-entries inv (c + 32) x ok (ok c) in
+    let rest : Entries (cond (leb 65 c && leb c 90) (set inv (c + 32) x) inv) =
+      cond-entries (leb 65 c && leb c 90) (set inv (c + 32) x) inv upper ok in
+    let letters : Entries (cond (leb 97 c && leb c 122) (set inv (c - 32) x) (cond (leb 65 c && leb c 90) (set inv (c + 32) x) inv)) =
+      cond-entries (leb 97 c && leb c 122) (set inv (c - 32) x) _ lower rest in
+    cond-entries (eqb x 255) inv _ ok letters
+
+pub cased-entries : (inv : List ℕ) (k : ℕ) → Entries inv → Entries (cased inv k)
+cased-entries inv zero ok = ok
+cased-entries inv (suc k) ok = step-entries (cased inv k) k (cased-entries inv k ok)
+
+-- The entry that the code read.
+pub value-is : (inv : List ℕ) (c v : ℕ) → c < length inv → get_elem? inv c ≡ Some v → get_or inv c 255 ≡ v
+value-is inv c v small at = cc (get_elem?-eq-get_or inv 255 {n = c} small, at)
+
+-- The same with 0 past the end.
+pub got : {l : List ℕ} {i v : ℕ} → get_elem? l i ≡ Some v → i < length l → v ≡ get_or l i 0
+got {l} {i} {v} at small = cc (get_elem?-eq-get_or l 0 {n = i} small, at)
+
+pub at-past : (r : Bool) (d : List ℕ) (k : ℕ) → length d ≤ k → at (oriented r d) k ≡ 0
+at-past true d k h = get_or-eq_default (reverse d) 0 (omega (length-reverse d, h))
+at-past false d k h = get_or-eq_default d 0 h
+
+pub at-reversed : (d : List ℕ) (k : ℕ) → k < length d → at (oriented true d) k ≡ get_or d (length d - 1 - k) 0
+at-reversed d k h = get_or-reverse d k 0 h
+
+pub at-forward : (d : List ℕ) (k : ℕ) → at (oriented false d) k ≡ get_or d k 0
+at-forward d k = refl
+
+-- ---- ASCII
+
+-- Each place holds a character below 128; past the end, `get_or` gives 0.
+abbrev pub Below : List ℕ → Type 0
+Below l = (i : ℕ) → get_or l i 0 < 128
+
+pub below-append : (xs ys : List ℕ) → Below xs → Below ys → Below (xs ++ ys)
+below-append xs ys bx byes i =
+    let fits : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim fits [
+      | inl small ↦ subst (λ x. x < 128) (sym (get_or-append xs ys 0 i small)) (bx i)
+      | inr large ↦ subst (λ x. x < 128) (sym (get_or-append_right xs ys 0 i large)) (byes (i - length xs))
+    ]
+
+abbrev pub Ascii : List ℕ → Type 0
+Ascii a = (v : ℕ) → v < 32 → get_or a v 0 < 128
+
+pub sym-below : (a : List ℕ) (v : ℕ) → length a ≡ 32 → Ascii a → sym_of a v < 128
+sym-below a v size ok =
+    let fits : (v < 32) ⊎ (32 ≤ v) = omega in
+    elim fits [
+      | inl small ↦ ok v small
+      | inr large ↦ subst (λ x. x < 128) (sym (get_or-eq_default a 0 (omega (size, large)))) omega
+    ]
+
+pub map-below : (a l : List ℕ) → length a ≡ 32 → Ascii a → Below (map (sym_of a) l)
+map-below a l size ok i =
+    let fits : (i < length l) ⊎ (length l ≤ i) = omega in
+    elim fits [
+      | inl small ↦ subst (λ x. x < 128) (sym (get_or-map_of_lt l 0 0 i (sym_of a) small)) (sym-below a (get_or l i 0) size ok)
+      | inr large ↦
+          subst (λ x. x < 128) (sym (get_or-eq_default (map (sym_of a) l) 0 (omega (length-map l (sym_of a), large)))) omega
+    ]
+
+pub groups-below : (a s : List ℕ) (j : ℕ) → length a ≡ 32 → Ascii a → Below (groups a s j)
+groups-below a s zero _ _ i = omega
+groups-below a s (suc j) size ok i =
+    below-append (groups a s j) (group a s j) (groups-below a s j size ok)
+      (map-below a
+        (take (symbols (min 5 (length s - 5 * j)))
+          (quint (at s (5 * j)) (at s (5 * j + 1)) (at s (5 * j + 2)) (at s (5 * j + 3)) (at s (5 * j + 4))))
+        size ok) i
+
+replicate-below : (p n : ℕ) → p < 128 → Below (replicate n p)
+replicate-below p n small i =
+    let fits : (i < n) ⊎ (n ≤ i) = omega in
+    elim fits [
+      | inl lt ↦ subst (λ x. x < 128) (sym (get_or-replicate p 0 n lt)) small
+      | inr ge ↦ subst (λ x. x < 128) (sym (get_or-eq_default (replicate n p) 0 (omega (length-replicate n p, ge)))) omega
+    ]
+
+pad-below : (b : Bool) (p k : ℕ) → cond b ⊤ (p < 128) → Below (replicate (cond b 0 k) p)
+pad-below true p k _ i = subst (λ x. x < 128) (sym (get_or-eq_default (replicate 0 p) 0 (omega (length-replicate 0 p)))) omega
+pad-below false p k small i = replicate-below p k small i
+
+padding-below : (padding : Option ℕ) (n : ℕ) → ascii_padding padding n → Below (padding_of padding n)
+padding-below None n _ i = omega
+padding-below (Some p) n fine i = pad-below (eqb (n % 5) 0) p (8 - symbols (n % 5)) fine i
+
+pub encode-utf8 : (a : List ℕ) (padding : Option ℕ) (r : Bool) (d text : List ℕ)
+    → length a ≡ 32 → Ascii a → ascii_padding padding (length d) → text ≡ encode a padding r d → IsUtf8 text
+encode-utf8 a padding r d text size ok fine is =
+    let below : Below text =
+      subst Below (sym is)
+        (below-append (groups a (oriented r d) (chunks (length d))) (padding_of padding (length d))
+          (groups-below a (oriented r d) (chunks (length d)) size ok) (padding-below padding (length d) fine)) in
+    utf8_of_ascii text (λ i byte lt at.
+      let g : get_elem? text i ≡ some (get_or text i 0) = get_elem?-eq-get_or text 0 lt in
+      let same : get_or text i 0 ≡ byte = cc (g, at) in
+      subst (λ x. x < 128) same (below i))

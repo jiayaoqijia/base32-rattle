@@ -1,0 +1,524 @@
+// Copyright 2026 The base32-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Base 32 text, with the interface of the Rust crate `base32`: RFC 4648 in its four forms, Crockford's, z-base-32,
+//! Nix's, and any other alphabet.
+//!
+//! `specs/Lib.antt` says what the text of some bytes is, and what a text decodes to or why it doesn't. The contracts
+//! say that each function here gives exactly that, and `specs/Lemmas.antt` has what follows for callers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::fmt;
+
+ghost { from native.List use get_or, set };
+ghost { from std.List use map };
+
+/// An alphabet of 32 characters, the table that reads them back, and the padding.
+///
+/// A contract sees the four fields: `alphabet`, `inv_alphabet`, `padding` and `reversed`.
+#[derive(Clone, Copy)]
+pub struct Encoding {
+    alphabet: [u8; 32],
+    inv_alphabet: [u8; 128],
+    padding: Option<u8>,
+    reversed: bool,
+
+    ghost ascii: { (v : ℕ) → v < 32 → get_or alphabet v 0 < 128 },
+    ghost table: { (c : ℕ) → (get_or inv_alphabet c 255 ≡ 255) ⊎ (get_or inv_alphabet c 255 < 32) },
+}
+
+impl Encoding {
+    /// An encoding with this alphabet: the symbol `v` is written as `alphabet[v]`, and only those characters are
+    /// read. If a character stands twice, the later place is the one that it is read as. The characters have to be
+    /// ASCII; the crate panics if one isn't.
+    pub const fn new(alphabet: [u8; 32]) -> Self
+        requires { (v : ℕ) → v < 32 → get_or alphabet v 0 < 128 }
+        ensures {
+            (result.alphabet ≡ alphabet) × (result.inv_alphabet ≡ specs.table alphabet 32) × (result.padding ≡ None)
+            × (result.reversed ≡ false)
+        }
+    {
+        let mut inv_alphabet = [255u8; 128];
+        let mut value: usize = 0;
+        'symbols: while value < 32 {
+            inv_alphabet[alphabet[value] as usize] = value as u8;
+            value += 1;
+        }
+        Encoding { alphabet, inv_alphabet, padding: None, reversed: false }
+    }
+
+    /// The same, with `symbol` also read as `value`. The crate panics if `symbol` isn't ASCII or `value` is 32 or
+    /// more.
+    pub const fn with_symbol(self, symbol: u8, value: u8) -> Self
+        requires { (symbol < 128) × (value < 32) }
+        ensures {
+            (result.alphabet ≡ self.alphabet) × (result.inv_alphabet ≡ set self.inv_alphabet symbol value)
+            × (result.padding ≡ self.padding) × (result.reversed ≡ self.reversed)
+        }
+    {
+        let mut inv_alphabet = self.inv_alphabet;
+        inv_alphabet[symbol as usize] = value;
+        Encoding { alphabet: self.alphabet, inv_alphabet, padding: self.padding, reversed: self.reversed }
+    }
+
+    /// The same, with each letter that is read also read in the other case.
+    pub const fn with_ignore_case(self) -> Self
+        ensures {
+            (result.alphabet ≡ self.alphabet) × (result.inv_alphabet ≡ specs.cased self.inv_alphabet 128)
+            × (result.padding ≡ self.padding) × (result.reversed ≡ self.reversed)
+        }
+    {
+        let mut inv_alphabet = self.inv_alphabet;
+        let mut c: usize = 0;
+        'chars: while c < 128 {
+            inv_alphabet = case_step(inv_alphabet, c);
+            c += 1;
+        }
+        Encoding { alphabet: self.alphabet, inv_alphabet, padding: self.padding, reversed: self.reversed }
+    }
+
+    /// The same, with `padding` to fill the last group of eight characters. It has to be ASCII for `encode`.
+    pub const fn with_padding(self, padding: u8) -> Self
+        ensures {
+            (result.alphabet ≡ self.alphabet) × (result.inv_alphabet ≡ self.inv_alphabet)
+            × (result.padding ≡ Some padding) × (result.reversed ≡ self.reversed)
+        }
+    {
+        Encoding { alphabet: self.alphabet, inv_alphabet: self.inv_alphabet, padding: Some(padding), reversed: self.reversed }
+    }
+
+    /// The same, with the bytes taken from the last one to the first, as Nix does.
+    pub const fn with_reversed(self) -> Self
+        ensures {
+            (result.alphabet ≡ self.alphabet) × (result.inv_alphabet ≡ self.inv_alphabet)
+            × (result.padding ≡ self.padding) × (result.reversed ≡ true)
+        }
+    {
+        Encoding { alphabet: self.alphabet, inv_alphabet: self.inv_alphabet, padding: self.padding, reversed: true }
+    }
+
+    /// The 32 characters, in the order of their symbols.
+    pub const fn alphabet(&self) -> &[u8]
+        ensures { result.now ≡ self.now.alphabet }
+    {
+        &self.alphabet
+    }
+
+    /// The padding character, if there is one. The crate has no such method; it lets a caller check what `encode`
+    /// requires.
+    pub const fn padding(&self) -> Option<u8>
+        ensures { result ≡ self.now.padding }
+    {
+        self.padding
+    }
+
+    /// How long the text of `length` bytes is. The crate's arithmetic overflows for lengths near `usize::MAX`.
+    pub fn encoded_length(&self, length: usize) -> usize
+        requires { (length + 4) / 5 * 8 < 2 ^ 64 }
+        ensures { result ≡ specs.encoded_length (specs.is_some self.now.padding) length }
+    {
+        let num_chunks = length / 5 + if length % 5 > 0 { 1 } else { 0 };
+        let padding_len = if length % 5 > 0 { 8 - (length % 5 * 8 + 4) / 5 } else { 0 };
+        if self.padding.is_some() { num_chunks * 8 } else { num_chunks * 8 - padding_len }
+    }
+
+    /// The text of `data`, in a new `String`. The padding, if there is one and it is needed, has to be ASCII; the
+    /// crate panics if it isn't.
+    pub fn encode(&self, input: &[u8]) -> String
+        requires { specs.ascii_padding self.now.padding (length input.now) }
+        ensures { result ≡ specs.encode self.now.alphabet self.now.padding self.now.reversed input.now }
+    {
+        let mut ret = vec![0u8; self.encoded_length(input.len())];
+        self.write(input, ret.as_mut_slice());
+        unsafe { String::from_utf8_unchecked(ret) }
+    }
+
+    /// The five symbols of group `j`: the bytes from `5 * j` on, in the order in which they are written, and 0 past
+    /// the end.
+    #[inline(always)]
+    fn chunk(&self, input: &[u8], j: usize) -> [u8; 5]
+        requires { 5 * j < length input.now }
+        ensures {
+            let s = specs.oriented self.now.reversed input.now in
+            result ≡ [ specs.at s (5 * j), specs.at s (5 * j + 1), specs.at s (5 * j + 2), specs.at s (5 * j + 3),
+                       specs.at s (5 * j + 4) ]
+        }
+    {
+        [
+            self.byte_at(input, 5 * j),
+            self.byte_at(input, 5 * j + 1),
+            self.byte_at(input, 5 * j + 2),
+            self.byte_at(input, 5 * j + 3),
+            self.byte_at(input, 5 * j + 4),
+        ]
+    }
+
+    /// The byte at `k` in the order in which the bytes are written, and 0 past the end.
+    #[inline(always)]
+    fn byte_at(&self, input: &[u8], k: usize) -> u8
+        ensures { result ≡ specs.at (specs.oriented self.now.reversed input.now) k }
+    {
+        let len = input.len();
+        if k >= len {
+            return 0;
+        }
+        if self.reversed { input[len - 1 - k] } else { input[k] }
+    }
+
+    /// The eight characters of group `j`.
+    #[inline(always)]
+    fn group_chars(&self, input: &[u8], j: usize) -> [u8; 8]
+        requires { 5 * j < length input.now }
+        ensures {
+            let s = specs.oriented self.now.reversed input.now in
+            let k = 5 * j in
+            result ≡ map (specs.sym self.now.alphabet)
+                       (specs.quint (specs.at s k) (specs.at s (k + 1)) (specs.at s (k + 2)) (specs.at s (k + 3))
+                         (specs.at s (k + 4)))
+        }
+    {
+        let c = self.chunk(input, j);
+        let a = &self.alphabet;
+        [
+            a[(c[0] / 8) as usize],
+            a[(c[0] % 8 * 4 + c[1] / 64) as usize],
+            a[(c[1] / 2 % 32) as usize],
+            a[(c[1] % 2 * 16 + c[2] / 16) as usize],
+            a[(c[2] % 16 * 2 + c[3] / 128) as usize],
+            a[(c[3] / 4 % 32) as usize],
+            a[(c[3] % 4 * 8 + c[4] / 32) as usize],
+            a[(c[4] % 32) as usize],
+        ]
+    }
+
+    /// Writes the text of `input` into `out`, which has just the room for it.
+    fn write(&self, input: &[u8], out: &mut [u8])
+        requires { length out.old ≡ specs.encoded_length (specs.is_some self.now.padding) (length input.now) }
+        ensures { out.new ≡ specs.encode self.now.alphabet self.now.padding self.now.reversed input.now }
+    {
+        let len = input.len();
+        let chunks = len / 5 + if len % 5 > 0 { 1 } else { 0 };
+        let mut j: usize = 0;
+        'chunks: while j < chunks {
+            let chars = self.group_chars(input, j);
+            let left = len - 5 * j;
+            let count = if left >= 5 { 8 } else { (8 * left + 4) / 5 };
+            put(out, 8 * j, &chars, count);
+            j += 1;
+        }
+        if let Some(padding) = self.padding {
+            let mut k = 8 * j - if len % 5 > 0 { 8 - (len % 5 * 8 + 4) / 5 } else { 0 };
+            'pads: while k < out.len() {
+                out[k] = padding;
+                k += 1;
+            }
+        }
+    }
+
+    /// Writes the text of `input` to the start of `buf`, and gives that part of it. The rest stays as it was.
+    pub fn encode_buf<'a>(&self, input: &[u8], buf: &'a mut [u8]) -> Result<&'a mut [u8], Error>
+        ensures {
+            let n = specs.encoded_length (specs.is_some self.now.padding) (length input.now) in
+            elim result [
+              | Ok out ↦
+                  (n ≤ length buf.old)
+                  × (out.old ≡ specs.encode self.now.alphabet self.now.padding self.now.reversed input.now)
+                  × (buf.new ≡ out.new ++ drop n buf.old)
+              | Err e ↦ (length buf.old < n) × (e ≡ types.Error.BufferTooSmall n) × (buf.new ≡ buf.old)
+            ]
+        }
+    {
+        let encoded_len = self.encoded_length(input.len());
+        if buf.len() < encoded_len {
+            return Err(Error::BufferTooSmall { expected: encoded_len });
+        }
+        let (part, _) = buf.split_at_mut(encoded_len);
+        self.write(input, part);
+        Ok(part)
+    }
+
+    /// How many bytes `input` stands for, or why it doesn't stand for any.
+    pub fn decoded_length(&self, text: &str) -> Result<usize, Error>
+        ensures { result ≡ specs.decoded_length self.now.padding text.now }
+    {
+        let len = text.len();
+        let bytes = text.as_bytes();
+        let (full_chunks, padding_len) = match self.padding {
+            Some(padding) => {
+                if len % 8 != 0 {
+                    return Err(Error::InvalidLength);
+                }
+                let padding_len = trailing(bytes, 0, padding);
+                if padding_len > 0 { (len / 8 - 1, padding_len) } else { (len / 8, 0) }
+            }
+            None => {
+                if len % 8 == 0 { (len / 8, 0) } else { (len / 8, 8 - len % 8) }
+            }
+        };
+        if !(padding_len == 0 || padding_len == 1 || padding_len == 3 || padding_len == 4 || padding_len == 6) {
+            if self.padding.is_some() {
+                return Err(Error::InvalidPadding);
+            } else {
+                return Err(Error::InvalidLength);
+            }
+        }
+        Ok(full_chunks * 5 + if padding_len > 0 { (8 - padding_len) * 5 / 8 } else { 0 })
+    }
+
+    /// The bytes of `text`, in a new vector, or why it can't be read.
+    pub fn decode(&self, text: &str) -> Result<Vec<u8>, Error>
+        ensures {
+            result ≡ specs.decode_vec self.now.alphabet self.now.inv_alphabet self.now.padding self.now.reversed text.now
+        }
+    {
+        let size = match self.decoded_length(text) {
+            Ok(size) => size,
+            Err(error) => return Err(error),
+        };
+        let mut ret = vec![0u8; size];
+        match self.read(text.as_bytes(), ret.as_mut_slice(), size) {
+            Ok(()) => Ok(ret),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The character `i` of group `j` as it is read: past the end of the text, and in place of the padding at the
+    /// end of the last group, the first character of the alphabet.
+    #[inline(always)]
+    fn char_at(&self, text: &[u8], last: usize, j: usize, i: usize, keep: usize) -> u8
+        requires {
+            (i < 8) × (last + 1 ≡ specs.groups8 (length text.now)) × (j ≤ last)
+            × (keep ≡ specs.keep_of self.now.padding text.now last)
+        }
+        ensures { result ≡ specs.char_at (get_or self.now.alphabet 0 0) self.now.padding text.now j i }
+    {
+        let k = 8 * j + i;
+        if k >= text.len() {
+            self.alphabet[0]
+        } else if j == last && k >= keep {
+            self.alphabet[0]
+        } else {
+            text[k]
+        }
+    }
+
+    /// The five bytes of group `j`, or the first character in it that has no symbol.
+    fn group(&self, text: &[u8], last: usize, j: usize, keep: usize) -> Result<[u8; 5], Error>
+        requires {
+            (last + 1 ≡ specs.groups8 (length text.now)) × (j ≤ last)
+            × (keep ≡ specs.keep_of self.now.padding text.now last)
+        }
+        ensures {
+            result ≡ specs.group_result self.now.inv_alphabet (get_or self.now.alphabet 0 0) self.now.padding text.now j
+        }
+    {
+        let mut v = [0u8; 8];
+        let mut i: usize = 0;
+        'chars: while i < 8 {
+            let c = self.char_at(text, last, j, i, keep);
+            let value = if c < 128 { self.inv_alphabet[c as usize] } else { 255 };
+            if value == 255 {
+                return Err(Error::InvalidSymbol { offset: 8 * j + i, symbol: c });
+            }
+            v[i] = value;
+            i += 1;
+        }
+        Ok([
+            v[0] * 8 + v[1] / 4,
+            v[1] % 4 * 64 + v[2] * 2 + v[3] / 16,
+            v[3] % 16 * 16 + v[4] / 2,
+            v[4] % 2 * 128 + v[5] * 4 + v[6] / 8,
+            v[6] % 8 * 32 + v[7],
+        ])
+    }
+
+    /// Reads `text` into `ret`, which has room for just its `size` bytes.
+    fn read(&self, text: &[u8], ret: &mut [u8], size: usize) -> Result<(), Error>
+        requires { (specs.decoded_length self.now.padding text.now ≡ Ok size) × (length ret.old ≡ size) }
+        ensures {
+            elim (specs.decode self.now.alphabet self.now.inv_alphabet self.now.padding self.now.reversed size text.now) [
+              | Ok bytes ↦ (result ≡ Ok tt) × (ret.new ≡ bytes)
+              | Err e ↦ (result ≡ Err e)
+                  × (ret.new ≡ specs.after self.now.alphabet self.now.inv_alphabet self.now.padding self.now.reversed
+                                 ret.old text.now)
+            ]
+        }
+    {
+        let len = text.len();
+        let groups = len / 8 + if len % 8 > 0 { 1 } else { 0 };
+        if groups == 0 {
+            return Ok(());
+        }
+        let last = groups - 1;
+        let keep = match self.padding {
+            Some(padding) => len - trailing(text, 8 * last, padding),
+            None => len,
+        };
+        let mut extra: u8 = 0;
+        let mut j: usize = 0;
+        'groups: while j < groups {
+            let bytes = match self.group(text, last, j, keep) {
+                Ok(bytes) => bytes,
+                Err(error) => return Err(error),
+            };
+            let left = size - 5 * j;
+            let count = if left >= 5 { 5 } else { left };
+            put(ret, 5 * j, &bytes, count);
+            if j == last && count < 5 {
+                extra = bytes[count];
+            }
+            j += 1;
+        }
+        if self.reversed {
+            ret.reverse();
+        }
+        if extra != 0 {
+            return Err(Error::Noncanonical { extra });
+        }
+        Ok(())
+    }
+
+    /// Reads `text` into the start of `buf`, and gives that part of it. After an error, `buf` holds the bytes of the
+    /// groups before the one that has a character with no symbol, as in the crate.
+    pub fn decode_buf<'a>(&self, text: &str, buf: &'a mut [u8]) -> Result<&'a mut [u8], Error>
+        ensures {
+            elim (specs.decode self.now.alphabet self.now.inv_alphabet self.now.padding self.now.reversed (length buf.old)
+                    text.now) [
+              | Ok bytes ↦ elim result [
+                  | Ok out ↦ (out.old ≡ bytes) × (buf.new ≡ out.new ++ drop (length bytes) buf.old)
+                  | Err _ ↦ ⊥
+                ]
+              | Err e ↦ (result ≡ Err e)
+                  × (buf.new ≡ specs.after self.now.alphabet self.now.inv_alphabet self.now.padding self.now.reversed
+                                 buf.old text.now)
+            ]
+        }
+    {
+        let size = match self.decoded_length(text) {
+            Ok(size) => size,
+            Err(error) => return Err(error),
+        };
+        if buf.len() < size {
+            return Err(Error::BufferTooSmall { expected: size });
+        }
+        let (part, _) = buf.split_at_mut(size);
+        match self.read(text.as_bytes(), part, size) {
+            Ok(()) => Ok(part),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// One step of `with_ignore_case`: a letter at `c` that is read gives its symbol to the other case.
+const fn case_step(inv_alphabet: [u8; 128], c: usize) -> [u8; 128]
+    requires { c < 128 }
+    ensures { result ≡ specs.case_step inv_alphabet c }
+{
+    let mut inv_alphabet = inv_alphabet;
+    let value = inv_alphabet[c];
+    if value == 255 {
+        return inv_alphabet;
+    }
+    if c >= 97 && c <= 122 {
+        inv_alphabet[c - 32] = value;
+        return inv_alphabet;
+    }
+    if c >= 65 && c <= 90 {
+        inv_alphabet[c + 32] = value;
+        return inv_alphabet;
+    }
+    inv_alphabet
+}
+
+/// Copies the first `count` of `bytes` into `out` at `at`.
+#[inline(always)]
+fn put(out: &mut [u8], at: usize, bytes: &[u8], count: usize)
+    requires { (count ≤ length bytes.now) × (at + count ≤ length out.old) }
+    ensures { out.new ≡ take at out.old ++ take count bytes.now ++ drop (at + count) out.old }
+{
+    let mut t: usize = 0;
+    'copy: while t < count {
+        out[at + t] = bytes[t];
+        t += 1;
+    }
+}
+
+/// How many bytes at the end of `bytes`, from `start` on, are `padding`.
+fn trailing(bytes: &[u8], start: usize, padding: u8) -> usize
+    requires { start ≤ length bytes.now }
+    ensures { (result ≡ specs.trailing padding (drop start bytes.now)) × (start + result ≤ length bytes.now) }
+{
+    let mut n = bytes.len();
+    'back: while n > start && bytes[n - 1] == padding {
+        n -= 1;
+    }
+    bytes.len() - n
+}
+
+/// Why a text can't be read, or a slice can't be filled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// A character that has no symbol, and its place.
+    InvalidSymbol { offset: usize, symbol: u8 },
+    /// The bits after the last byte aren't 0.
+    Noncanonical { extra: u8 },
+    /// The text can't be as long as it is.
+    InvalidLength,
+    /// The text has more or fewer padding characters than a group can have.
+    InvalidPadding,
+    /// The slice is too short.
+    BufferTooSmall { expected: usize },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Error::InvalidSymbol { offset, symbol } => {
+                write!(f, "invalid symbol {} (0x{:02X}) at offset {}", symbol as char, symbol, offset)
+            }
+            Error::Noncanonical { extra } => write!(f, "noncanonical encoding: extra trailing bits {:08b}", extra),
+            Error::InvalidLength => f.write_str("invalid length"),
+            Error::InvalidPadding => f.write_str("invalid padding"),
+            Error::BufferTooSmall { expected } => {
+                write!(f, "passed buffer is too small, expected at least {} bytes", expected)
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Crockford's alphabet, which also reads I and L as 1, O as 0, and lower case.
+pub const CROCKFORD: Encoding = Encoding::new(*b"0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+    .with_symbol(b'I', 1)
+    .with_symbol(b'L', 1)
+    .with_symbol(b'O', 0)
+    .with_ignore_case();
+
+/// RFC 4648, section 6, without padding.
+pub const RFC4648_NOPAD: Encoding = Encoding::new(*b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567");
+/// RFC 4648, section 6.
+pub const RFC4648: Encoding = RFC4648_NOPAD.with_padding(b'=');
+
+/// RFC 4648, section 6, in lower case, without padding.
+pub const RFC4648_LOWER_NOPAD: Encoding = Encoding::new(*b"abcdefghijklmnopqrstuvwxyz234567");
+/// RFC 4648, section 6, in lower case.
+pub const RFC4648_LOWER: Encoding = RFC4648_LOWER_NOPAD.with_padding(b'=');
+
+/// RFC 4648, section 7 ("base32hex"), without padding.
+pub const RFC4648_HEX_NOPAD: Encoding = Encoding::new(*b"0123456789ABCDEFGHIJKLMNOPQRSTUV");
+/// RFC 4648, section 7.
+pub const RFC4648_HEX: Encoding = RFC4648_HEX_NOPAD.with_padding(b'=');
+
+/// RFC 4648, section 7, in lower case, without padding.
+pub const RFC4648_HEX_LOWER_NOPAD: Encoding = Encoding::new(*b"0123456789abcdefghijklmnopqrstuv");
+/// RFC 4648, section 7, in lower case.
+pub const RFC4648_HEX_LOWER: Encoding = RFC4648_HEX_LOWER_NOPAD.with_padding(b'=');
+
+/// z-base-32.
+pub const Z: Encoding = Encoding::new(*b"ybndrfg8ejkmcpqxot1uwisza345h769");
+
+/// Nix's alphabet, which takes the bytes from the last one.
+pub const NIX: Encoding = Encoding::new(*b"0123456789abcdfghijklmnpqrsvwxyz").with_reversed();

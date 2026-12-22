@@ -1,0 +1,162 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How long the groups of a text are, and how `write` builds the text one group at a time.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some, min
+from Rattle.base32.specs use at, chunks, oriented, encoded_length, group, groups, is_some, padding_of, pads, quint, symbols
+from Rattle.base32.specs use sym as sym_of
+from native.Bool use eqb
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-length, length-drop, length-eq-zero_iff, drop_left, length, length-append, length-map, length-replicate, length-take,
+    length-reverse, map-take, replicate, replicate-append-replicate, set, set-eq-take-append-cons-drop, take,
+    take-append_of_le, take_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, map, reverse, ◌++◌, ◌∷◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lengths
+
+pub oriented-length : (r : Bool) (d : List ℕ) → length (oriented r d) ≡ length d
+oriented-length true d = length-reverse d
+oriented-length false d = refl
+
+
+pub quint-length : (a b c d e : ℕ) → length (quint a b c d e) ≡ 8
+quint-length a b c d e = refl
+
+pub group-length : (alphabet s : List ℕ) (j : ℕ)
+    → length (group alphabet s j) ≡ symbols (min 5 (length s - 5 * j))
+group-length alphabet s j =
+    let k = 5 * j in
+    let q = quint (at s k) (at s (k + 1)) (at s (k + 2)) (at s (k + 3)) (at s (k + 4)) in
+    let m = symbols (min 5 (length s - k)) in
+    let small : m ≤ 8 = omega in
+    length-map (take m q) (sym_of alphabet) ∙ length-take m q ∙ omega (quint-length (at s k) (at s (k + 1)) (at s (k + 2)) (at s (k + 3)) (at s (k + 4)), small)
+
+-- Up to the last group, the groups have the length of what they hold.
+pub groups-length : (alphabet s : List ℕ) (j : ℕ) → j ≤ chunks (length s)
+    → length (groups alphabet s j) ≡ symbols (min (5 * j) (length s))
+groups-length alphabet s zero _ =
+    let e : length (groups alphabet s zero) ≡ 0 = (length-eq-zero_iff (groups alphabet s zero)).1 refl in
+    e ∙ omega
+groups-length alphabet s (suc j) h =
+    let before = groups-length alphabet s j omega in
+    let last = group-length alphabet s j in
+    let n = length s in
+    let inside : 5 * j < n = omega h in
+    let sum : symbols (min (5 * j) n) + symbols (min 5 (n - 5 * j)) ≡ symbols (min (5 * suc j) n) = omega inside in
+    length-append (groups alphabet s j) (group alphabet s j) ∙ ap (λ x. x + length (group alphabet s j)) before
+      ∙ ap (λ x. symbols (min (5 * j) n) + x) last ∙ sum
+
+pub full-length : (alphabet s : List ℕ) (j : ℕ) → 5 * j ≤ length s → length (groups alphabet s j) ≡ 8 * j
+full-length alphabet s j h = groups-length alphabet s j omega ∙ omega h
+
+pub all-length : (alphabet s : List ℕ) → length (groups alphabet s (chunks (length s))) ≡ symbols (length s)
+all-length alphabet s = groups-length alphabet s (chunks (length s)) omega ∙ omega
+
+pub all-length' : (alphabet : List ℕ) (r : Bool) (d : List ℕ)
+    → length (groups alphabet (oriented r d) (chunks (length d))) ≡ symbols (length d)
+all-length' alphabet r d =
+    groups-length alphabet (oriented r d) (chunks (length d)) (omega (oriented-length r d)) ∙ omega (oriented-length r d)
+
+pads-symbols : (b : Bool) (n : ℕ) → (b ≡ eqb (n % 5) 0) → symbols n + cond b 0 (8 - symbols (n % 5)) ≡ chunks n * 8
+pads-symbols true n e = let z : n % 5 ≡ 0 = grind e in omega z
+pads-symbols false n e = let z : 0 < n % 5 = grind e in omega z
+
+pub length-pads : (n : ℕ) → symbols n + pads (n % 5) ≡ chunks n * 8
+length-pads n = pads-symbols (eqb (n % 5) 0) n refl
+
+pub length-padding : (padding : Option ℕ) (n : ℕ)
+    → symbols n + length (padding_of padding n) ≡ encoded_length (is_some padding) n
+length-padding None n = omega (length-pads n)
+length-padding (Some p) n = ap (λ x. symbols n + x) (length-replicate (pads (n % 5)) p) ∙ omega (length-pads n)
+
+-- ---- One group
+
+-- Writing `count` characters of `chars` right after the groups so far.
+pub put-step : (done chars out : List ℕ) (count : ℕ)
+    → take (length done) (done ++ drop (length done) out) ++ take count chars
+        ++ drop (length done + count) (done ++ drop (length done) out)
+      ≡ (done ++ take count chars) ++ drop (length done + count) out
+put-step done chars out count =
+    let front : take (length done) (done ++ drop (length done) out) ≡ done = take_left done (drop (length done) out) in
+    let back : drop (length done + count) (done ++ drop (length done) out) ≡ drop (length done + count) out =
+      sym (drop-drop count (length done) (done ++ drop (length done) out))
+        ∙ ap (λ l. drop count l) (drop_left done (drop (length done) out)) ∙ drop-drop count (length done) out in
+    rw (front, back) refl
+
+-- A group written after the groups before it.
+pub chunk-step : (done g chars out0 out new : List ℕ) (at count : ℕ)
+    → at ≡ length done
+    → out0 ≡ done ++ drop (length done) out
+    → new ≡ take at out0 ++ take count chars ++ drop (at + count) out0
+    → take count chars ≡ g
+    → length g ≡ count
+    → new ≡ (done ++ g) ++ drop (length (done ++ g)) out
+chunk-step done g chars out0 out new at count eat e1 e2 e3 e4 =
+    let e2' : new ≡ take (length done) out0 ++ take count chars ++ drop (length done + count) out0 =
+      subst (λ i. new ≡ take i out0 ++ take count chars ++ drop (i + count) out0) eat e2 in
+    let p : new ≡ (done ++ take count chars) ++ drop (length done + count) out =
+      e2' ∙ subst (λ o. take (length done) o ++ take count chars ++ drop (length done + count) o
+                         ≡ (done ++ take count chars) ++ drop (length done + count) out)
+              (sym e1) (put-step done chars out count) in
+    let l : length done + count ≡ length (done ++ g) = ap (λ x. length done + x) (sym e4) ∙ sym (length-append done g) in
+    p ∙ rw (e3, l) refl
+
+-- ---- Padding
+
+rep-nil : (p : ℕ) → replicate 0 p ≡ []
+unfolding replicate
+rep-nil p = refl
+
+rep-one : (p : ℕ) → replicate 1 p ≡ p ∷ []
+unfolding replicate
+rep-one p = refl
+
+pub pads-start : (done out0 out : List ℕ) (k p : ℕ) → k ≡ length done → out0 ≡ done ++ drop (length done) out
+    → out0 ≡ done ++ replicate (k - length done) p ++ drop k out
+pads-start done out0 out k p ek e1 =
+    let z : k - length done ≡ 0 = omega ek in
+    e1 ∙ ap (λ i. done ++ drop i out) (sym ek)
+      ∙ ap (λ l. l ++ drop k out)
+          (sym (append-nil done) ∙ ap (λ l. done ++ l) (sym (rep-nil p)) ∙ ap (λ i. done ++ replicate i p) (sym z))
+
+pub pad-step : (done out : List ℕ) (k m p : ℕ) → k < length out → length done + m ≡ k
+    → set (done ++ replicate m p ++ drop k out) k p ≡ done ++ replicate (m + 1) p ++ drop (k + 1) out
+pad-step done out k m p small len =
+    let r = replicate m p in
+    let x = done ++ r in
+    let d = drop k out in
+    let lx : length x ≡ k = length-append done r ∙ ap (λ y. length done + y) (length-replicate m p) ∙ len in
+    let lxd : k < length (x ++ d) = omega (length-append x d, lx, length-drop k out, small) in
+    let e2 = set-eq-take-append-cons-drop (x ++ d) k p lxd in
+    let e3 : take k (x ++ d) ≡ x = ap (λ i. take i (x ++ d)) (sym lx) ∙ take_left x d in
+    let e4 : drop (suc k) (x ++ d) ≡ drop (k + 1) out =
+      let sk : suc k ≡ k + 1 = omega in
+      ap (λ i. drop i (x ++ d)) sk ∙ sym (drop-drop 1 k (x ++ d))
+        ∙ ap (λ l. drop 1 l) (ap (λ i. drop i (x ++ d)) (sym lx) ∙ drop_left x d) ∙ drop-drop 1 k out in
+    let d' = drop (k + 1) out in
+    let e5 : replicate (m + 1) p ≡ r ++ (p ∷ []) = sym (replicate-append-replicate m 1 p) ∙ ap (λ l. r ++ l) (rep-one p) in
+    let tail : x ++ (p ∷ d') ≡ done ++ replicate (m + 1) p ++ d' =
+      sym (append_assoc x (p ∷ []) d') ∙ ap (λ l. l ++ d') (append_assoc done r (p ∷ []) ∙ ap (λ l. done ++ l) (sym e5)) in
+    e2 ∙ rw (e3, e4) tail
+
+pub pads-end : (done out0 out : List ℕ) (k m p : ℕ) → out0 ≡ done ++ replicate (k - length done) p ++ drop k out
+    → length out ≡ k → k - length done ≡ m → out0 ≡ done ++ replicate m p
+pads-end done out0 out k m p e1 ek em =
+    let none : drop k out ≡ [] = ap (λ i. drop i out) (sym ek) ∙ drop-length out in
+    e1 ∙ ap (λ l. done ++ replicate (k - length done) p ++ l) none ∙ append-nil (done ++ replicate (k - length done) p)
+      ∙ ap (λ i. done ++ replicate i p) em
+
+pub plain-end : (done out0 out : List ℕ) → out0 ≡ done ++ drop (length done) out → length out ≡ length done
+    → out0 ≡ done ++ []
+plain-end done out0 out e1 el = e1 ∙ ap (λ l. done ++ l) (ap (λ i. drop i out) (sym el) ∙ drop-length out)
+
+pub plain-length : (n : ℕ) → symbols n ≡ encoded_length false n
+plain-length n = omega (length-pads n)
+
+pub padded-length : (n : ℕ) → symbols n + pads (n % 5) ≡ encoded_length true n
+padded-length n = omega (length-pads n)

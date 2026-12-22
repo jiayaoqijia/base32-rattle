@@ -1,0 +1,96 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, min, take, true,
+    ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌≢◌
+from Rattle.base32.crate.given use
+    impl-Encoding-group-given, impl-Encoding-new-given, impl-Encoding-read-given,
+    impl-Encoding-with_ignore_case-given, impl-Encoding-write-given, put-given, trailing-given
+from Rattle.base32.specs use
+    at, cased, chunks, encode, extra, group_result, groups, groups8, oriented, padding_of, sym, sym_at, table, walk
+from native.List use drop, get_or, length, replicate, take
+
+abbrev pub impl-Encoding-new {𝓁} : impl-Encoding-new-given {𝓁, _}
+impl-Encoding-new = record {
+  symbols = λ now. (now.value ≤ 32) × (now.inv_alphabet ≡ table now.alphabet now.value);
+  symbols-measure = λ now. 32 - now.value;
+}
+
+abbrev pub impl-Encoding-with_ignore_case {𝓁} : impl-Encoding-with_ignore_case-given {𝓁, _}
+impl-Encoding-with_ignore_case = record {
+  chars = λ now. (now.c ≤ 128) × (now.inv_alphabet ≡ cased now.args.self.inv_alphabet now.c);
+  chars-measure = λ now. 128 - now.c;
+}
+
+-- The groups so far are written, and the rest is as it was.
+abbrev pub impl-Encoding-write {𝓁} : impl-Encoding-write-given {𝓁, _}
+impl-Encoding-write = record {
+  chunks = λ now.
+    (now.j ≤ now.chunks) × (now.chunks ≡ chunks (length now.input.now)) × (now.len ≡ length now.input.now)
+    × (now.out.old
+        ≡ groups now.self.now.alphabet (oriented now.self.now.reversed now.input.now) now.j
+          ++ drop (length (groups now.self.now.alphabet (oriented now.self.now.reversed now.input.now) now.j))
+               now.args.out.old)
+    × (length now.out.old ≡ length now.args.out.old);
+  chunks-measure = λ now. now.chunks - now.j;
+  pads = λ now.
+    let g = groups now.self.now.alphabet (oriented now.self.now.reversed now.input.now) (chunks (length now.input.now)) in
+    (now.out.old ≡ g ++ replicate (now.k - length g) now.padding ++ drop now.k now.args.out.old)
+    × (length g ≤ now.k) × (now.k ≤ length now.args.out.old);
+  pads-measure = λ now. length now.out - now.k;
+}
+
+-- The bytes before `t` are copied.
+abbrev pub put {𝓁} : put-given {𝓁, _}
+put = record {
+  copy = λ now.
+    (now.t ≤ now.count) × (length now.out.old ≡ length now.args.out.old)
+    × (now.out.old ≡ take now.at now.args.out.old ++ take now.t now.bytes.now ++ drop (now.at + now.t) now.args.out.old);
+  copy-measure = λ now. now.count - now.t;
+}
+
+-- The bytes after `n` are all the padding.
+abbrev pub trailing {𝓁} : trailing-given {𝓁, _}
+trailing = record {
+  back = λ now.
+    (now.start ≤ now.n) × (now.n ≤ length now.bytes.now)
+    × ((u : ℕ) → now.n ≤ u → u < length now.bytes.now → get_or now.bytes.now u 0 ≡ now.padding);
+  back-measure = λ now. now.n;
+}
+
+-- The symbols so far are read, and none is missing.
+abbrev pub impl-Encoding-group {𝓁} : impl-Encoding-group-given {𝓁, _}
+impl-Encoding-group = record {
+  chars = λ now.
+    (now.i ≤ 8) × (length now.v ≡ 8)
+    × ((u : ℕ) → u < now.i
+         → (get_or now.v u 0
+              ≡ sym_at now.self.now.inv_alphabet (get_or now.self.now.alphabet 0 0) now.self.now.padding now.text.now
+                  now.j u)
+           × (sym_at now.self.now.inv_alphabet (get_or now.self.now.alphabet 0 0) now.self.now.padding now.text.now
+                now.j u ≢ 255));
+  chars-measure = λ now. 8 - now.i;
+}
+
+-- The groups so far are read, and `extra` is 0 until the last one.
+abbrev pub impl-Encoding-read {𝓁} : impl-Encoding-read-given {𝓁, _}
+impl-Encoding-read = record {
+  groups = λ now.
+    (now.j ≤ now.groups) × (now.groups ≡ groups8 (length now.text.now)) × (now.last + 1 ≡ now.groups)
+    × (length now.ret.old ≡ now.size)
+    × (walk now.self.now.inv_alphabet (get_or now.self.now.alphabet 0 0) now.self.now.padding now.text.now now.size
+         now.j
+        ≡ Ok (take (5 * now.j) now.ret.old))
+    × (now.ret.old ≡ take (5 * now.j) now.ret.old ++ drop (5 * now.j) now.args.ret.old)
+    × (cond (eqb now.j now.groups)
+         (now.extra
+           ≡ extra now.self.now.inv_alphabet (get_or now.self.now.alphabet 0 0) now.self.now.padding now.text.now
+               now.size)
+         (now.extra ≡ 0));
+  groups-measure = λ now. now.groups - now.j;
+}

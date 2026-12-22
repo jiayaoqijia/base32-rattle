@@ -1,0 +1,51 @@
+-- Copyright 2026 The base32-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws for callers.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Err, List, None, Ok, Some, [], inl, inr, length, ℕ, ◌≢◌, ◌⊎◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.base32.specs use ascii_padding, decoded_length, quint, unquint
+from Rattle.base32.types use Error
+from std.Path use refl
+from std.Bool use Bool, cond, false, true
+from native.Bool use eqb
+
+-- Reading undoes writing for one group: the eight symbols of five bytes give the five bytes back. With zeros past the
+-- end, which `decode` reads in place of the padding, the same holds for a short last group.
+pub unquint-quint :
+    (a b c d e : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 →
+    unquint (a / 8) (a % 8 * 4 + b / 64) (b / 2 % 32) (b % 2 * 16 + c / 16) (c % 16 * 2 + d / 128) (d / 4 % 32)
+      (d % 4 * 8 + e / 32) (e % 32)
+      ≡ [ a, b, c, d, e ]
+unquint-quint a b c d e ha hb hc hd he =
+    let p0 : a / 8 * 8 + (a % 8 * 4 + b / 64) / 4 ≡ a = omega in
+    let p1 : (a % 8 * 4 + b / 64) % 4 * 64 + b / 2 % 32 * 2 + (b % 2 * 16 + c / 16) / 16 ≡ b = omega in
+    let p2 : (b % 2 * 16 + c / 16) % 16 * 16 + (c % 16 * 2 + d / 128) / 2 ≡ c = omega in
+    let p3 : (c % 16 * 2 + d / 128) % 2 * 128 + d / 4 % 32 * 4 + (d % 4 * 8 + e / 32) / 8 ≡ d = omega in
+    let p4 : (d % 4 * 8 + e / 32) % 8 * 32 + e % 32 ≡ e = omega in
+    rw (p0, p1, p2, p3, p4) refl
+
+-- Without padding, a text is refused for its length just when the length leaves 1, 3 or 6 over a multiple of 8. Any
+-- other length stands for five bytes for each eight characters, rounded down.
+pub unpadded-refused :
+    (text : List ℕ) → (length text % 8 ≡ 1) ⊎ ((length text % 8 ≡ 3) ⊎ (length text % 8 ≡ 6))
+    → decoded_length None text ≡ Err Error.InvalidLength
+unpadded-refused text h = elim h [
+  | inl one ↦ grind
+  | inr rest ↦ elim rest [ | inl three ↦ grind | inr six ↦ grind ]
+]
+
+pub unpadded-size :
+    (text : List ℕ) → length text % 8 ≢ 1 → length text % 8 ≢ 3 → length text % 8 ≢ 6
+    → decoded_length None text ≡ Ok (length text * 5 / 8)
+unpadded-size text h1 h3 h6 = grind
+
+-- `encode` requires an ASCII padding, and with one its requirement holds for every length.
+ascii-cases : (p n : ℕ) → p < 128 → (b : Bool) → eqb (n % 5) 0 ≡ b → ascii_padding (Some p) n
+unfolding cond
+ascii-cases p n h true e = rw e tt
+ascii-cases p n h false e = rw e h
+
+pub ascii-padding : (p n : ℕ) → p < 128 → ascii_padding (Some p) n
+ascii-padding p n h = ascii-cases p n h (eqb (n % 5) 0) refl
