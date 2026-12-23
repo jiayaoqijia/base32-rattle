@@ -79,9 +79,10 @@ take the encoding as a parameter, as the example does, and its fields are `enc.n
 `Rattle.base32.specs.Lemmas` has laws for callers: `unquint-quint` (the five bytes of a group come back from its
 eight symbols), `unpadded-refused` and `unpadded-size` (without padding, exactly the lengths that leave 1, 3 or 6 over
 a multiple of 8 are refused), and `ascii-padding 61 n h`, which gives what `encode` requires for an ASCII padding such
-as `=`. [`bench/proofs/Lib.antt`](../../bench/proofs/Lib.antt) uses it. `Rattle.base32.crate.proofs.Examples` has the
-texts of RFC 4648, computed from the definition. That decoding undoes encoding for every input is tested, and not
-proved.
+as `=`. [`bench/proofs/Lib.antt`](../../bench/proofs/Lib.antt) uses it.
+[`base32/proofs/Examples.antt`](../../base32/proofs/Examples.antt) has the texts of RFC 4648, computed from the
+definition. It is for reading, not for importing: another crate gets such a fact about a known text by `refl` alone.
+That decoding undoes encoding for every input is tested, and not proved.
 
 ## Check your work
 
